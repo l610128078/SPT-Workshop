@@ -1,0 +1,29 @@
+name: Build SPT Workshop v1.8.0
+on:
+  push:
+    branches: [check/overview-180]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8b56aafe23f23bda9ed829cbfe7a116ad42ab4e1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v1.8.0-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
