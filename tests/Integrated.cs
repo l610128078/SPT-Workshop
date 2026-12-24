@@ -25,6 +25,45 @@ namespace Harbor {
         }
     }
     partial class App {
+        async Task CheckModList(string parent){
+            string src=Path.Combine(parent,"archive-input");
+            Directory.CreateDirectory(src);
+            for(int i=0;i<14;i++){
+                string path=Path.Combine(src,"ListMod"+i.ToString("00")+".dll");
+                File.WriteAllText(path,"test");
+                e.Import(path,"client");
+            }
+            Reload();
+            w.Opacity=0;w.Height=580;w.Show();w.UpdateLayout();
+            var list=Find<StackPanel>("Rows");
+            var scroll=Find<ScrollViewer>("ListScroll");
+            scroll.ScrollToVerticalOffset(310);w.UpdateLayout();
+            double y=scroll.VerticalOffset;
+            var cards=list.Children.OfType<Border>().ToArray();
+            var contents=cards.Select(b=>b.Child).ToArray();
+            Fs.Check(y>0 && choices.Count==14,"scroll fixture failed");
+            var target=rows[5];
+            choices[target].IsChecked=true;choices[rows[6]].IsChecked=true;
+            await ApplyRows(new[]{target},true);
+            w.UpdateLayout();
+            Fs.Check(target.Active && scroll.VerticalOffset==y && cards[5].Child!=contents[5],"single row toggle reset scroll");
+            for(int i=0;i<cards.Length;i++)if(i!=5)
+                Fs.Check(cards[i]==list.Children[i] && cards[i].Child==contents[i],"unrelated row recreated");
+            Fs.Check(BatchTargets(true).Single()==rows[6] && BatchTargets(false).Single()==target,"mixed selection");
+            await ApplyRows(BatchTargets(true),true);
+            Fs.Check(rows.Count(r=>r.Active)==2 && SelectedRows().Length==2,"batch enable mismatch");
+            await ApplyRows(BatchTargets(false),false);
+            w.UpdateLayout();
+            Fs.Check(rows.All(r=>!r.Active) && scroll.VerticalOffset==y,"batch disable reset scroll");
+            Find<TextBox>("Search").Text="ListMod1";
+            SelectVisible(true);
+            Fs.Check(SelectedRows().Length==4 && SelectedRows().All(r=>r.P.Title.StartsWith("ListMod1")),"filtered select all");
+            SelectVisible(false);
+            Fs.Check(SelectedRows().Length==0 && !B("BatchOn").IsEnabled,"clear selection");
+            Find<TextBox>("Search").Clear();
+            w.Hide();
+            Console.WriteLine("PASS stable scroll, unchanged neighbours, mixed batch toggles and filtered selection");
+        }
         internal static async void Exercise(Application app){
             var ui=new App();
             int result=1;
@@ -36,6 +75,7 @@ namespace Harbor {
                 Console.WriteLine("Opening editor");
                 Fs.Check(ui.e.Game==Path.Combine(parent,"首发 游戏") && !File.Exists(Path.Combine(ui.home,"SPT-Tuner.exe")),"wrong test path");
                 ui.w.ShowInTaskbar=false;ui.w.ShowActivated=false;
+                await ui.CheckModList(parent);
                 ui.B("Workshop").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 for(int tick=0;tick<150 && ui.EditorBusy;tick++)await Task.Delay(100);
                 Fs.Check(ui.studio!=null && !ui.EditorBusy && ui.editing,"editor failed to initialize");

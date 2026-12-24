@@ -64,6 +64,7 @@ namespace Harbor
             }
         }
         List<Row> rows=new List<Row>(),archives=new List<Row>();
+        readonly Dictionary<Row,CheckBox> choices=new Dictionary<Row,CheckBox>();
         List<Row> outside=new List<Row>();
         List<SavePoint> points=new List<SavePoint>();
         class PlayerFile {
@@ -163,6 +164,10 @@ namespace Harbor
             Click("OpenGame",()=>Explore(e.Game));Click("ShowData",()=>Explore(home));
             Click("Dismiss",()=>Show("Notice",false));
             Click("Refresh",Reload);
+            Click("SelectVisible",()=>SelectVisible(true));
+            Click("ClearSelected",()=>SelectVisible(false));
+            Click("BatchOn",()=>BatchToggle(true));
+            Click("BatchOff",()=>BatchToggle(false));
             Click("Import",Pick);Click("Pick",Pick);
             Click("Folder",PickDir);
             Click("Reset",AllOff);Click("Recover",Recover);
@@ -250,10 +255,14 @@ namespace Harbor
             T("Status").Text=label;T("StatusNote").Text=note;
             Find<System.Windows.Shapes.Ellipse>("Dot").Fill=Color(safe?"#8BE2BD":"#F3C985");
         }
-        void Render()
+        void Subtitle()
         {
             T("Subtitle").Text=new[]{"受管启用 "+rows.Count(r=>r.Active)+" 个   /   手动安装 "+outside.Count+" 个   /   共 "+(rows.Count+outside.Count)+" 个",
                 "归档的模组不会加载，随时可以移回库中。","模组和角色进度可以分开还原。","按时间倒序显示最近 250 条本地记录。"}[page];
+        }
+        void Render(){
+            Subtitle();
+            choices.Clear();
             if(page>=2)return;
             string query=Find<TextBox>("Search").Text.Trim();
             Show("Hint",query.Length==0);
@@ -263,6 +272,7 @@ namespace Harbor
             var all=page==0?rows.Concat(outside).ToList():archives;
             foreach(var row in all.Where(x=>(filter==0 || (filter==4?x.Manual:x.P.Category==cat)) &&
                 x.P.Title.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0))list.Children.Add(Item(row));
+            UpdateSelection();
             Show("ListScroll",list.Children.Count!=0);Show("Empty",list.Children.Count==0);
             bool clear=all.Count==0;
             bool noManual=filter==4 && outside.Count==0;
@@ -277,10 +287,10 @@ namespace Harbor
             if(style!=null)b.Style=(Style)w.FindResource(style);
             b.Click+=(s,a)=>{if(!busy)Try(fn);};DockPanel.SetDock(b,Dock.Right);return b;
         }
-        Border Item(Row row)
+        Border Item(Row row,bool selected=false)
         {
             Pack p=row.P;
-            var d=new DockPanel();var box=new Border{Style=(Style)w.FindResource("Card"),Child=d,Padding=new Thickness(16,13,14,13),Margin=new Thickness(0,0,6,9)};
+            var d=new DockPanel();var box=new Border{Tag=row,Style=(Style)w.FindResource("Card"),Child=d,Padding=new Thickness(16,13,14,13),Margin=new Thickness(0,0,6,9)};
             if(row.Manual){
                 if(row.Problem==null)d.Children.Add(ActionButton("接管","Primary",()=>Adopt(row)));
             }else if(row.Blocked){
@@ -295,6 +305,13 @@ namespace Harbor
                 d.Children.Add(action);
             }
             d.Children.Add(ActionButton("详情","Quiet",()=>Details(row)));
+            if(page==0 && !row.Manual && !row.Blocked && row.Problem==null){
+                var check=new CheckBox{IsChecked=selected,VerticalAlignment=VerticalAlignment.Center,
+                    Margin=new Thickness(0,0,14,0),ToolTip="选择「"+p.Title+"」"};
+                System.Windows.Automation.AutomationProperties.SetName(check,"选择 "+p.Title);
+                check.Click+=(sender,args)=>UpdateSelection();
+                choices[row]=check;DockPanel.SetDock(check,Dock.Left);d.Children.Add(check);
+            }
             var mark=new Border{Background=Color(p.Category=="客户端"?"#253744":p.Category=="服务端"?"#233D34":"#393348"),
                 CornerRadius=new CornerRadius(6),Padding=new Thickness(9,4,9,4),Margin=new Thickness(0,0,15,0),VerticalAlignment=VerticalAlignment.Center,Width=62,
                 Child=new TextBlock{Text=p.Category,FontSize=13,TextAlignment=TextAlignment.Center,Foreground=Color(p.Category=="客户端"?"#A7D4F0":p.Category=="服务端"?"#8BE2BD":"#D8C4F8")}};
@@ -323,9 +340,9 @@ namespace Harbor
             if(filter==4)filter=0;
             Work("正在核对已安装模组",()=>e.Adopt(row),"已接管「"+row.P.Title+"」，文件仍在原位，可直接停用或重新启用。");
         }
-        void Busy(bool yes,string caption="")
+        void Busy(bool yes,string caption="",bool overlay=true)
         {
-            busy=yes;Show("Busy",yes);T("BusyCaption").Text=caption;
+            busy=yes;Show("Busy",yes && overlay);T("BusyCaption").Text=caption;
             foreach(UIElement c in Find<Grid>("Screen").Children)if(c!=Find<Border>("Busy"))c.IsEnabled=!yes;
         }
         async void Work(string caption,Action task,string result,Func<string> report=null,bool changedProfile=false)
@@ -345,7 +362,70 @@ namespace Harbor
             var p=r.P;
             if(!r.Active && !Confirm("启用「"+p.Title+"」后，SPT 会在下次启动时加载它。\n\n"+Locations(p)+
              "\n\n请仅启用来源可信、适配 SPT 5.0 的模组。模组可以改动存档和其他文件，建议先在「还原与存档」手动备份角色。\n\n确认启用？","启用模组"))return;
-            Work("正在移动模组",()=>e.Change(new[]{p.Id},!r.Active),r.Active?"已移回模组库。":"已启用，下次启动 SPT 时加载。");
+            ChangeRows(new[]{r},!r.Active);
+        }
+        void SelectVisible(bool value){
+            foreach(var c in choices.Values)c.IsChecked=value;
+            UpdateSelection();
+        }
+        Row[] SelectedRows(){
+            return choices.Where(pair=>pair.Value.IsChecked==true).Select(pair=>pair.Key).ToArray();
+        }
+        void UpdateSelection(){
+            var selected=SelectedRows();
+            Show("BatchBar",page==0 && filter!=4 && choices.Count>0);
+            T("SelectionNote").Text="已选 "+selected.Length+" / "+choices.Count+" 个可操作模组";
+            B("BatchOn").IsEnabled=selected.Any(r=>!r.Active);
+            B("BatchOff").IsEnabled=selected.Any(r=>r.Active);
+            B("ClearSelected").IsEnabled=selected.Length>0;
+            B("SelectVisible").IsEnabled=selected.Length<choices.Count;
+        }
+        Row[] BatchTargets(bool enable){return SelectedRows().Where(r=>r.Active!=enable).ToArray();}
+        void BatchToggle(bool enable){
+            var targets=BatchTargets(enable);
+            if(targets.Length==0)return;
+            string verb=enable?"启用":"停用";
+            string names=String.Join("、",targets.Take(10).Select(r=>r.P.Title))+(targets.Length>10?" …":"");
+            if(!Confirm("确认"+verb+" "+targets.Length+" 个模组？\n\n"+names+"\n\n"+
+                (enable?"请确认来源可信且适配当前版本，建议先备份角色。\n":"")+"如有路径冲突，整批停止。","批量"+verb))return;
+            ChangeRows(targets,enable);
+        }
+        async void ChangeRows(Row[] targets,bool enable){
+            if(busy)return;
+            Busy(true,"",false);
+            try{await ApplyRows(targets,enable);}
+            catch(Exception ex){Alert(Error(ex));}
+            finally{Busy(false);Status();}
+        }
+        async Task ApplyRows(Row[] targets,bool enable){
+            var scroll=Find<ScrollViewer>("ListScroll");
+            double offset=scroll.VerticalOffset;
+            var changed=new HashSet<Row>(targets);
+            var paths=new HashSet<string>(targets.SelectMany(r=>r.P.Parts).Select(u=>u.Relative),Fs.CI);
+            // Another version of a mod can share an install location. Only recheck those neighbours.
+            var related=rows.Where(r=>changed.Contains(r) || (!r.Blocked && r.P.Parts.Any(u=>paths.Contains(u.Relative)))).ToArray();
+            var states=new Dictionary<Row,Row>();
+            Exception failure=null;
+            await Task.Run(()=>{
+                try{e.Change(targets.Select(r=>r.P.Id),enable);}catch(Exception ex){failure=ex;}
+                foreach(var row in related)states[row]=e.Inspect(row.P);
+            });
+            var list=Find<StackPanel>("Rows");
+            var cards=list.Children.OfType<Border>().ToDictionary(b=>(Row)b.Tag);
+            foreach(var pair in states){
+                var row=pair.Key;var state=pair.Value;
+                if(row.Active==state.Active && row.Problem==state.Problem && row.Blocked==state.Blocked)continue;
+                row.Active=state.Active;row.Problem=state.Problem;row.Blocked=state.Blocked;
+                Border card;if(!cards.TryGetValue(row,out card))continue;
+                bool selected=choices.ContainsKey(row) && choices[row].IsChecked==true;
+                choices.Remove(row);
+                var updated=Item(row,selected);
+                var content=updated.Child;updated.Child=null;card.Child=content;
+            }
+            Subtitle();UpdateSelection();
+            scroll.ScrollToVerticalOffset(offset);
+            if(e.Interrupted)Info("有未完成的移动，请到「还原与存档」回退中断操作。",true);
+            if(failure!=null)throw failure;
         }
         void AllOff()
         {

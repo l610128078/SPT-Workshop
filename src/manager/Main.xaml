@@ -158,7 +158,7 @@
    </Border>
    <Grid Grid.Row="2" Margin="28,0,28,18">
     <Grid Name="LibraryPanel">
-     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
      <Grid Margin="0,0,0,14">
       <StackPanel Orientation="Horizontal" Name="Filters">
        <Button Style="{StaticResource Quiet}" Content="全部" Name="Filter0" Height="32" Padding="15,0"/>
@@ -178,8 +178,15 @@
        <Button Name="Refresh" Style="{StaticResource Quiet}" Margin="7,0,0,0" Height="34" Padding="0" ToolTip="刷新 (F5)" Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
       </StackPanel>
      </Grid>
-     <ScrollViewer Name="ListScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Name="Rows"/></ScrollViewer>
-     <Border Name="Empty" Grid.Row="1" Background="#151D20" CornerRadius="11" BorderThickness="1" BorderBrush="#2C3B3D">
+     <DockPanel Name="BatchBar" Grid.Row="1" Margin="0,0,6,10" Visibility="Collapsed">
+      <Button Name="BatchOn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="批量启用" Height="32" FontSize="13" Margin="8,0,0,0"/>
+      <Button Name="BatchOff" DockPanel.Dock="Right" Content="批量停用" Height="32" FontSize="13"/>
+      <Button Name="SelectVisible" DockPanel.Dock="Left" Style="{StaticResource Quiet}" Content="全选当前" Height="32" Padding="12,0" FontSize="13"/>
+      <Button Name="ClearSelected" DockPanel.Dock="Left" Style="{StaticResource Quiet}" Content="清空" Height="32" Padding="10,0" FontSize="13"/>
+      <TextBlock Name="SelectionNote" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="12,0,0,0" FontSize="13" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <ScrollViewer Name="ListScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Name="Rows"/></ScrollViewer>
+     <Border Name="Empty" Grid.Row="2" Background="#151D20" CornerRadius="11" BorderThickness="1" BorderBrush="#2C3B3D">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10">
        <Viewbox Width="162" Height="98" Margin="0,0,0,18">
         <Canvas Width="162" Height="98">

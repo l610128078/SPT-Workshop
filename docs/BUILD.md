@@ -3,6 +3,7 @@
 ## 环境
 
 - Windows 10 / 11 x64、.NET Framework 4.8，系统目录下应有 Framework64 的 C# 编译器和 WPF 程序集。
+- 构建机需在 PATH 中提供 7z.exe，并可访问 GitHub Releases。构建脚本下载并核对 7-Zip 26.06 官方安装包和对应源码的 SHA-256，仅提取 x64 DLL 和许可，不运行安装程序。成品包含解压组件和对应源码，用户可离线导入。
 - PowerShell 7。请从交互式桌面运行带窗口的模拟测试。
 - 标准 CPython 3.14 x64 安装，包含 `Lib`、`python314.dll`、VC 运行库与 `LICENSE.txt`。无需 pip 依赖。
 - 给工作目录保留写入权限，使用较短的本地路径。运行测试前退出同名的游戏、服务端、启动器和工坊进程。
