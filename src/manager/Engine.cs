@@ -137,7 +137,7 @@ namespace Harbor
     }
     public class Step {
         public string PackId, Relative, Key, OriginalKey;
-        public bool Enable;
+        public bool Enable,ReturnOriginal;
     }
     public class Journal {
         public string Label;
@@ -389,6 +389,38 @@ namespace Harbor
                 Directory.Move(dir,live);Log("移回模组库    "+p.Title);
             }
         }
+        public bool HasOriginal(Pack pack){
+            return pack.Parts.Any(u=>Fs.Exists(Original(pack,u)));
+        }
+        public void RestoreOriginal(string id){
+            Ready();var p=Get(id);var status=Inspect(p);
+            Fs.Check(!status.Active&&!status.Blocked&&status.Problem==null,"请先停用并处理同名冲突。");
+            var op=new Journal{Label="恢复原安装    "+p.Title};
+            foreach(var u in p.Parts){
+                var path=Original(p,u);Fs.Guard(path);
+                if(!Fs.Exists(path))continue;
+                Fs.Tree(path);
+                op.Steps.Add(new Step{PackId=id,Relative=u.Relative,Key=u.Key,OriginalKey=Fs.Identity(path),ReturnOriginal=true});
+            }
+            Fs.Check(op.Steps.Count>0,"找不到原安装备份。");
+            ApplyJournal(op);
+            Retire(id,true);
+        }
+        public void ApplySet(Dictionary<string,bool> states){
+            Ready();var list=Scan();
+            Fs.Check(states.Count==list.Count&&list.All(r=>states.ContainsKey(r.P.Id)&&!r.Blocked),"模组库已改变，请重新保存方案。");
+            var journal=new Journal{Label="应用模组方案"};
+            var used=new HashSet<string>(Fs.CI);
+            foreach(var row in list){
+                bool on=states[row.P.Id];if(row.Active==on)continue;
+                foreach(var u in row.P.Parts){
+                    Fs.Check(used.Add(Target(u))&&row.Problem==null,"方案包含冲突项，请先手动处理 "+u.Name);
+                    Fs.Tree(on?Stored(row.P,u):Target(u));
+                    journal.Steps.Add(new Step{PackId=row.P.Id,Relative=u.Relative,Key=u.Key,Enable=on});
+                }
+            }
+            if(journal.Steps.Count>0)ApplyJournal(journal);
+        }
         public void Change(IEnumerable<string> ids,bool enable)
         {
             Ready(); var op=new Journal();var names=new List<string>();var targets=new HashSet<string>(Fs.CI);
@@ -478,6 +510,11 @@ namespace Harbor
         {
             var p=Get(step.PackId);
             var u=p.Parts.Single(x=>x.Relative==step.Relative && x.Key==step.Key);
+            if(step.ReturnOriginal){
+                Fs.Check(!step.Enable&&Fs.Identity(Stored(p,u))==u.Key,"停用记录变化。");
+                if(rollback&&Fs.Exists(Original(p,u)))return;
+                MoveOriginal(p,u,step.OriginalKey,!rollback);return;
+            }
             if(step.OriginalKey!=null){
                 Fs.Check(step.Enable,"接管记录异常。");
                 if(!rollback)MoveOriginal(p,u,step.OriginalKey,false);
@@ -513,6 +550,12 @@ namespace Harbor
                 var live=Target(part);var local=Stored(p,part);
                 Fs.Guard(live);Fs.Guard(local);
                 Fs.Check(targets.Add(live),"中断记录重复，已暂停回退。");
+                if(step.ReturnOriginal){
+                    string path=Original(p,part);Fs.Guard(path);
+                    Fs.Check(!step.Enable&&Fs.Identity(local)==step.Key&&Fs.Exists(path)!=Fs.Exists(live)&&
+                        Fs.Identity(Fs.Exists(path)?path:live)==step.OriginalKey,"恢复原件的回退检查失败。");
+                    continue;
+                }
                 if(step.OriginalKey!=null){
                     string backup=Original(p,part);Fs.Guard(backup);
                     bool saved=Fs.Exists(backup),stored=Fs.Exists(local);

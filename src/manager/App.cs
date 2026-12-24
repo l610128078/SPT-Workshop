@@ -163,7 +163,7 @@ namespace Harbor
             Click("ModMode",()=>SwitchMode(false));
             Click("OpenGame",()=>Explore(e.Game));Click("ShowData",()=>Explore(home));
             Click("Dismiss",()=>Show("Notice",false));
-            Click("Diagnose",Diagnose);
+            Click("Sets",Sets);Click("Diagnose",Diagnose);
             Click("Refresh",Reload);
             Click("SelectVisible",()=>SelectVisible(true));
             Click("ClearSelected",()=>SelectVisible(false));
@@ -237,6 +237,7 @@ namespace Harbor
             var managed=e.Scan();var all=managed.Concat(e.External(managed)).ToList();
             var paths=new Dictionary<string,List<string>>(Fs.CI);
             var libs=new HashSet<string>(Fs.CI);
+            var versions=new Dictionary<string,List<string>>(Fs.CI);
             var needs=new List<Tuple<string,string>>();
             var report=new List<string>();
             foreach(var r in all){
@@ -254,6 +255,11 @@ namespace Harbor
                         if(f.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)){
                             if(r.Active||r.Manual)libs.Add(Path.GetFileNameWithoutExtension(f));
                             var v=FileVersionInfo.GetVersionInfo(f).FileVersion;
+                            if(!String.IsNullOrEmpty(v)){
+                                var name=Path.GetFileName(f);
+                                if(!versions.ContainsKey(name))versions[name]=new List<string>();
+                                versions[name].Add(v);
+                            }
                             if(!String.IsNullOrEmpty(v))report.Add(label+"   "+Path.GetFileName(f)+"   "+v);
                         }
                         if(!f.EndsWith(".deps.json",StringComparison.OrdinalIgnoreCase))continue;
@@ -286,6 +292,9 @@ namespace Harbor
                 var hints=LogHints(latest);
                 output.AddRange(hints.Length==0?new[]{"没有匹配的错误行。"}:hints);
             }
+            output.Add("\r\n同名 DLL 的本地版本差异");
+            foreach(var entry in versions.Where(x=>x.Value.Distinct().Count()>1))
+                output.Add(entry.Key+"   "+String.Join(" / ",entry.Value.Distinct()));
             output.Add("\r\n本地文件版本与状态");
             output.AddRange(report.Take(400));
             return String.Join("\r\n",output);
@@ -298,6 +307,31 @@ namespace Harbor
             finally{Busy(false);}
             var box=new TextBox{Text=detail,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Color("#141D20"),Foreground=Color("#EAF1F1"),Padding=new Thickness(18),FontSize=14};
             new Window{Owner=w,Title="模组诊断 · 只读",Width=Math.Min(w.ActualWidth,850),Height=Math.Min(w.ActualHeight,620),Content=box,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
+        }
+        void Sets(){
+            var folder=Path.Combine(home,"ModSets");Fs.Guard(folder);Directory.CreateDirectory(folder);
+            var box=new StackPanel{Margin=new Thickness(18)};
+            var pop=new Window{Title="模组方案",Owner=w,WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=480,SizeToContent=SizeToContent.Height,Content=box};
+            var names=new ComboBox{ItemsSource=Directory.GetFiles(folder,"*.json").Select(x=>Path.GetFileNameWithoutExtension(x)).ToArray(),IsEditable=true,Height=30};
+            box.Children.Add(new TextBlock{Text="输入新名称，或选择已有方案。仅记录受管模组的启用状态。",Margin=new Thickness(0,0,0,12)});
+            box.Children.Add(names);
+            Func<string> file=()=>{string name=names.Text.Trim();Fs.Check(name.Length>0&&name.Length<=60,"请输入 1 至 60 字的名称。");Fs.Name(name);return Fs.Safe(folder,name+".json");};
+            var save=new Button{Content="保存当前方案",Margin=new Thickness(0,12,0,6),Height=34};
+            save.Click+=(s,a)=>Try(()=>{
+                string path=file();if(File.Exists(path)&&!Confirm("覆盖已有方案？","保存方案"))return;
+                var list=e.Scan();Fs.Check(list.All(x=>!x.Blocked),"存在异常记录。");
+                Fs.AtomicRecord(path,list.ToDictionary(x=>x.P.Id,x=>x.Active));pop.Close();Info("已保存模组方案。");
+            });
+            var apply=new Button{Content="预览并应用",Height=34};
+            apply.Click+=(s,a)=>Try(()=>{
+                var states=Fs.Read<Dictionary<string,bool>>(file());
+                var list=e.Scan();Fs.Check(states.Count==list.Count&&list.All(x=>states.ContainsKey(x.P.Id)),"方案与模组库不匹配。");
+                var delta=list.Where(x=>x.Active!=states[x.P.Id]).Select(x=>(x.Active?"停用  ":"启用  ")+x.P.Title).ToList();
+                Fs.Check(delta.Count>0,"已经是该方案。");
+                if(!Confirm("共 "+delta.Count+" 项，显示前 15 项。\n"+String.Join("\n",delta.Take(15))+"\n停用空间扩展前请先清空扩展区域。","应用方案"))return;
+                pop.Close();Work("应用方案",()=>e.ApplySet(states),"已应用方案。",null,true);
+            });
+            box.Children.Add(save);box.Children.Add(apply);pop.ShowDialog();
         }
         void Reload()
         {
@@ -390,6 +424,11 @@ namespace Harbor
                 }));
             }else if(page==1)d.Children.Add(ActionButton("移回模组库",null,()=>Work("移回模组库",()=>e.Retire(p.Id,false),"已移回模组库，仍为停用状态。")));
             else{
+                if(!row.Active&&!row.Blocked&&row.Problem==null&&e.HasOriginal(p))
+                    d.Children.Add(ActionButton("恢复原件","Quiet",()=>{
+                        if(Confirm("恢复接管前的安装并归档当前模组？包内新增文件仍保存在归档中。","恢复原件"))
+                            Work("恢复原安装",()=>e.RestoreOriginal(p.Id),"原安装已恢复。",null,true);
+                    }));
                 if(!row.Active && !row.Blocked)d.Children.Add(ActionButton("归档","Quiet",()=>Work("正在归档",()=>e.Retire(p.Id,true),"已归档，可在「已归档」中移回。")));
                 var action=ActionButton(row.Active?"停用":"启用",row.Active?null:"Primary",()=>Toggle(row));action.IsEnabled=!row.Blocked && row.Problem==null;
                 d.Children.Add(action);

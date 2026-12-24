@@ -147,6 +147,7 @@
      <TextBlock Name="Subtitle" Margin="0,6,0,0" FontSize="13" Foreground="{StaticResource Muted}"/>
     </StackPanel>
     <StackPanel Name="Imports" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+     <Button Name="Sets" Content="方案" Style="{StaticResource Quiet}" Margin="0,0,6,0"/>
      <Button Name="Diagnose" Content="诊断" Style="{StaticResource Quiet}" Margin="0,0,8,0"/>
      <Button Name="Folder" Margin="0,0,10,0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ic}" Text="&#xE838;" Margin="0,0,8,0"/><TextBlock Text="导入文件夹"/></StackPanel></Button>
      <Button Name="Import" Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ic}" Text="&#xE710;" Margin="0,0,8,0"/><TextBlock Text="导入模组"/></StackPanel></Button>

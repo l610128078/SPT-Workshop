@@ -105,6 +105,11 @@ namespace Harbor {
             filter=4;Render();SelectVisible(true);
             await TestAdoptions(SelectedRows(),src);
             Fs.Check(outside.Count==0 && choices.Count==0 && T("EmptyTitle").Text=="没有未接管的模组" && e.Scan().Count(r=>r.Active)==16,"manual completion");
+            var states=e.Scan().ToDictionary(x=>x.P.Id,x=>x.Active);
+            states[manual.P.Id]=false;e.ApplySet(states);
+            Fs.Check(!e.Inspect(manual.P).Active,"set application");
+            e.RestoreOriginal(manual.P.Id);
+            Fs.Check(File.ReadAllText(Path.Combine(plugins,manual.P.Parts.Single().Name))=="fixture","original restore");
             string folder=Path.Combine(home,"Optional");
             string extra=Path.Combine(folder,"unexpected.dll");
             File.WriteAllText(extra,"fixture");
