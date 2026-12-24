@@ -163,7 +163,12 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     updated=call('load',who=name)
     assert updated['tasks'][0]['paid'] and updated['stock'][0]['qty']==500
     assert not updated['materials']['rows']
-    call('undo',side=name,whole=False)
+    post_task=disk()
+    try:call('undo',side=name,whole=False)
+    except ValueError as exc:assert '还原目标无效' in str(exc)
+    else:raise AssertionError('unbound profile undo accepted')
+    assert disk()==post_task
+    call('undo',who=name,side=name,whole=False)
     assert disk()==before
     print('PASS quest completion, exact reward amount, material refresh and byte-for-byte undo')
     state=call('load')
