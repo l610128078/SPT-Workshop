@@ -26,3 +26,7 @@
 !/docs/screenshots/
 !/docs/screenshots/mod-library.png
 !/docs/screenshots/quick-presets.png
+
+!/addon/
+!/addon/*.cs
+!/addon/*.ps1

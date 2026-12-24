@@ -49,6 +49,7 @@ try{
     Copy-Item -LiteralPath (Join-Path $root 'docs\guide.txt') -Destination (Join-Path $work '使用和还原说明.txt')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $work
     Set-Location -LiteralPath $work
+    & (Join-Path $root 'addon/Build.ps1') -OutDir $work
     & .\src\Icon.ps1
     & .\src\ArchiveRuntime.ps1
     Invoke-WorkshopPython '.\Tuner\src\runtime.py'
@@ -64,7 +65,7 @@ try{
     }
     Invoke-WorkshopPython '.\Tuner\src\package.py'
     if($Test){Invoke-WorkshopPython '.\Tuner\src\portable_test.py'}
-    $archive=Get-Item -LiteralPath '.\SPT-Workshop-v2.3.0-5.0.0-48982-Win64.zip'
+    $archive=Get-Item -LiteralPath '.\SPT-Workshop-v2.4.0-5.0.0-48982-Win64.zip'
     if(!(Test-Path -LiteralPath $dist)){New-Item -ItemType Directory -Path $dist | Out-Null}
     if((Get-Item -LiteralPath $dist).LinkType){throw 'Unexpected output link'}
     $target=Join-Path $dist $archive.Name

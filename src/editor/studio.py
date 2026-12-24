@@ -14,7 +14,8 @@ MAPS = dict(bigmap='海关', woods='森林', factory4_day='工厂 · 日间', fa
     factory_event='工厂 · 活动',laboratory_event='实验室 · 活动',laboratory_dark='实验室 · 暗夜',sandbox_start='中心区 · 新手')
 CONFIGS = 'inraid insurance lostondeath location pmc bot health scavcase repair weather hideout quest trader ragfair inventory btrdelivery'.split()
 def mp(m):return DB+'locations/'+m+'/base.json'
-ALLOW = {CFG+n+'.json' for n in CONFIGS}|{mp(m)for m in MAPS}|{G}
+RULEFILE='user/mods/SPTWorkshop.Rules/settings.json'
+ALLOW = {RULEFILE}|{CFG+n+'.json' for n in CONFIGS}|{mp(m)for m in MAPS}|{G}
 def profile(name):return bool(re.fullmatch('[0-9a-fA-F]{24}[.]json',name))
 def req(ok,msg):
     if not ok:raise ValueError(msg)
@@ -386,6 +387,11 @@ class Studio:
             try:self.progression()
             except (TypeError,ValueError,AttributeError,KeyError,IndexError):
                 self.progressNotes.append('部分角色字段无法核对，请检查存档和模板。')
+        if getattr(self,'indexed',False):
+            try:self.runtime_fields()
+            except (ValueError,OSError,AttributeError,KeyError,TypeError):
+                self.fields={k:f for k,f in self.fields.items() if f['page'] not in ('空间扩展','物品模板')}
+                self.notices.append('扩展配置无法读取，已停用模板编辑。')
         self.fp=sha(enc([self.catalog_hash,{k:sha(v)for k,v in sorted(self.raw.items())}]).encode())
     def load_users(self):
         guard(self.rt/PRO)
@@ -623,6 +629,41 @@ class Studio:
                 field=a('商人关系',group,label,'p',('TradersInfo',tid,key),lo,hi,typ,note='可能由游戏按声望与等级重新计算' if key=='loyaltyLevel' else '')
                 if key=='unlocked':self.quick('开放常规交易',field,True)
                 if key=='loyaltyLevel' or (key=='standing' and field and float(self.fields[field]['value'])<2):self.quick('提升商人关系',field,hi if key=='loyaltyLevel' else 2)
+    def runtime_fields(self):
+        self.runtimeLinks={}
+        if not (self.rt/RULEFILE).is_file() or not (self.rt/RULEFILE).with_name('SPTWorkshop.Rules.dll').is_file():return
+        data=self.doc(RULEFILE)
+        grids=data['grids']
+        req(isinstance(grids,dict),'扩展设置无效')
+        for obj in self.inv['items']:
+            if obj.get('_id')==self.inv['stash']:title='当前仓库'
+            elif obj.get('parentId')==self.inv.get('equipment') and self.inv.get('equipment') and obj.get('slotId') in ('Pockets','SecuredContainer'):
+                title='口袋' if obj['slotId']=='Pockets' else '安全箱'
+            else:continue
+            tid=obj['_tpl']
+            for g in self.items.get(tid,{}).get('_props',{}).get('Grids') or []:
+                name=g.get('_name')
+                if not name or '.' in name or (title=='口袋' and 'special' in name.lower()):continue
+                for k,n in [('CellsH','宽度'),('CellsV','高度')]:
+                    base=g['_props'][k[0].lower()+k[1:]]
+                    old=grids.get(tid,{}).get(name,{}).get(k,base)
+                    if not (whole(base) and whole(old) and 1<=base<=old<=200):continue
+                    path=('grids',tid,name,k)
+                    key=self.add('空间扩展',title,name+' · '+n,RULEFILE,path,old,200,virtual=old,note='原始 '+str(base)+' · 同款模板全局生效')
+                    if key:self.runtimeLinks[key]=path
+
+    def plan_runtime(self,parsed,edits,changes):
+        for key,path in getattr(self,'runtimeLinks',{}).items():
+            if key not in parsed:continue
+            root=path[0]
+            target=edits[RULEFILE].setdefault((root,),json.loads(enc(self.doc(RULEFILE)[root])))
+            for k in path[1:-1]:target=target.setdefault(k,{})
+            target[path[-1]]=parsed[key]
+            f=self.fields[key]
+            label=f['group']+' · '+f['title']
+            changes.append(dict(name=label,old=f['value'],new=str(parsed[key]),file='扩展 · settings.json'))
+            self.titles['rules'].append(label)
+
     def progression(self):
         self.progressNotes=[]
         self.prestigeKey=None
@@ -1293,9 +1334,10 @@ class Studio:
             def final(k):return float(parsed.get(k,self.fields[k]['value']))
             req(final(left)<=final(right),self.fields[left]['group']+' · '+self.fields[left]['title']+' 不能高于上限。')
         self.plan_waves(parsed,edits,changes)
+        self.plan_runtime(parsed,edits,changes)
         targets={};balances={}
         for k,val in parsed.items():
-            if k in getattr(self,"waveLinks",{}):continue
+            if k in getattr(self,"waveLinks",{}) or k in getattr(self,"runtimeLinks",{}):continue
             v=self.fields[k];f,path=self.links[k]
             if display(val)==v['value']:continue
             if v['page']=='藏身处设施':
