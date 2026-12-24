@@ -390,7 +390,7 @@ namespace Harbor
             }
         }
         public bool HasOriginal(Pack pack){
-            return pack.Parts.Any(u=>Fs.Exists(Original(pack,u)));
+            return !String.IsNullOrEmpty(pack.Id) && pack.Parts.Any(u=>Fs.Exists(Original(pack,u)));
         }
         public void RestoreOriginal(string id){
             Ready();var p=Get(id);var status=Inspect(p);
