@@ -290,6 +290,9 @@ class History:
 
 SK=dict(zip('Endurance Strength Vitality Health StressResistance Metabolism Immunity Perception Intellect Attention Charisma Pistol Revolver SMG Assault Shotgun Sniper LMG HMG Launcher AttachedLauncher Throwing Melee DMR AimDrills TroubleShooting Surgery CovertMovement Search MagDrills LightVests HeavyVests WeaponTreatment Crafting HideoutManagement'.split(),
     '耐力 力量 活力 健康 压力抵抗 新陈代谢 免疫力 感知 智力 专注 魅力 手枪 左轮手枪 冲锋枪 突击步枪 霰弹枪 栓动步枪 轻机枪 重机枪 发射器 下挂榴弹 投掷 近战 精确射手步枪 瞄准训练 故障排除 外科手术 潜行 搜索 弹匣训练 轻甲 重甲 武器保养 制作 藏身处管理'.split()))
+SK.update(Auctions='拍卖',Cleanoperations='清洁行动',FieldMedicine='战地医疗',FirstAid='急救',
+          NightOps='夜间行动',Shadowconnections='隐秘关系',Taskperformance='任务执行')
+def whole(x):return type(x) is int and 0<=x<=2147483647
 BODY=dict(Head='头部',Chest='胸部',Stomach='腹部',LeftArm='左臂',RightArm='右臂',LeftLeg='左腿',RightLeg='右腿')
 TYPES=dict(Money='货币',KeyMechanical='钥匙',Keycard='门卡',Ammo='弹药',MedKit='急救包',Medical='医疗',MedicalSupplies='医疗物资',Drugs='药物',
     Stimulator='针剂',Drink='饮品',Food='食物',Electronics='电子产品',Battery='电池',BuildingMaterial='建材',HouseholdGoods='日用品',Jewelry='贵重品',
@@ -364,6 +367,7 @@ class Studio:
             except (KeyError,IndexError,TypeError,AttributeError,ValueError,OSError) as exc:
                 self.fields={key:v for key,v in self.fields.items() if not key.startswith('p/')}
                 self.presets.pop('恢复状态',None)
+                self.indexed=False
                 self.stacks={};self.catalog=[];self.goods={};self.stockRows=[];self.removable={}
                 self.notices.append('此角色结构异常，已关闭角色编辑。可切换角色或在模组管理器还原存档。'+str(exc)[:84])
         if self.who:
@@ -374,6 +378,10 @@ class Studio:
             path=DB+'hideout/customAreas.json'
             try:self.raw[path]=read(self.rt/path)
             except (ValueError,OSError):pass
+        if getattr(self,'indexed',False):
+            try:self.progression()
+            except (TypeError,ValueError,AttributeError,KeyError,IndexError):
+                self.progressNotes.append('部分角色字段无法核对，请检查存档和模板。')
         self.fp=sha(enc([self.catalog_hash,{k:sha(v)for k,v in sorted(self.raw.items())}]).encode())
     def load_users(self):
         guard(self.rt/PRO)
@@ -399,7 +407,7 @@ class Studio:
         if isinstance(val,bool):typ='bool'
         if typ=='enum' and str(val) not in options:options=[str(val),*options]
         if not isinstance(val,(str,bool,int,float)):return None
-        if not isinstance(val,bool) and typ not in ('enum','bool') and (not isinstance(val,(int,float)) or val<lo or val>hi):return None
+        if not isinstance(val,bool) and typ not in ('enum','bool','text') and (not isinstance(val,(int,float)) or val<lo or val>hi):return None
         key=('p' if f==self.profile else f.split('/')[-2] if 'locations/' in f else Path(f).stem)+'/'+'.'.join(map(str,parts))
         req(key not in self.fields,'字段重复 '+key)
         self.links[key]=(f,parts)
@@ -488,7 +496,7 @@ class Studio:
         for i,x in enumerate(p['Skills']['Common']):
             name=x['Id']
             if name not in SK:continue
-            a('技能专精','常用技能  ·  100 点为一级',SK[name],'p',('Skills','Common',i,'Progress'),0,5100,'float',note=name,tag='技能点数')
+            a('技能专精','常用技能  ·  100 点为一级',SK[name],'p',('Skills','Common',i,'Progress'),0,5100,'float',note=name+' · Lv.'+str(int(x['Progress']//100)) if type(x.get('Progress')) in (float,int) else name,tag='技能点数')
         for i,x in enumerate(p['Skills'].get('Mastering',[])):
             if isinstance(x,dict) and 'Progress' in x:
                 a('技能专精','武器专精',str(x.get('Id',i)),'p',('Skills','Mastering',i,'Progress'),0,10000,'float')
@@ -501,6 +509,108 @@ class Studio:
             group=name if name!='Btr' else 'BTR 司机'
             for key,label,lo,hi,typ in [('standing','声望',-10,20,'float'),('salesSum','累计交易额',0,2000000000,'int'),('loyaltyLevel','忠诚等级',1,len(levels),'int'),('unlocked','解锁商人',0,1,'bool')]:
                 a('商人关系',group,label,'p',('TradersInfo',tid,key),lo,hi,typ,note='可能由游戏按声望与等级重新计算' if key=='loyaltyLevel' else '')
+    def progression(self):
+        self.progressNotes=[]
+        self.prestigeKey=None
+        if not self.who:return
+        def template(path):
+            try:
+                self.raw[DB+path]=read(self.rt/DB/path)
+                return js(self.raw[DB+path])
+            except (OSError,ValueError):return None
+        self.scav_fields()
+        page='通行证与声望'
+        p=self.pmc
+        balance='BattlePassUniversalDocumentBalance'
+        if (balance in p or 'BattlePassProgress' in p) and whole(p.get(balance,0)):
+            self.add(page,'通用文件','通用文件余额','p',(balance,),0,2147483647,virtual=p.get(balance,0),
+                     note='只改余额，奖励在游戏中领取')
+        quotas=p.get('battlePassDocumentLimitData')
+        if isinstance(quotas,dict):
+            for k,d in quotas.items():
+                if not isinstance(d,dict) or not k or '.' in k:continue
+                total=d.get('totalLimit');left=d.get('remainingLimit')
+                if whole(total) and whole(left) and left<=total:
+                    self.add(page,'获取额度','剩余额度 · '+k,'p',('battlePassDocumentLimitData',k,'remainingLimit'),
+                             0,total,note='保留原刷新时间')
+        try:self.pass_summary(template('season/battlePass.json'))
+        except (TypeError,KeyError,ValueError,AttributeError,IndexError):
+            self.progressNotes.append('无法核对通行证模板或领取记录，已关闭一键补足。')
+        info=p.get('Info',{})
+        levels=info.get('PrestigeLevels')
+        table=template('templates/prestige.json')
+        elements=table.get('elements') if isinstance(table,dict) else table
+        if (not isinstance(elements,list) or not elements or not all(isinstance(x,dict) and x.get('id') for x in elements)
+            or len({str(x['id']) for x in elements})!=len(elements)
+            or not isinstance(levels,dict) or not all(whole(levels.get(k)) and levels[k]<=len(elements) for k in ('regular','pve'))
+            or any(info.get(k) not in (None,'regular','pve','pvp-season') for k in ('SelectedPrestigeGameMode','PrestigeGameMode'))
+            or ('PrestigeLevel' in info and not whole(info['PrestigeLevel']))):
+            self.progressNotes.append('无法核对声望等级表或模式，已暂停声望修改。')
+            return
+        self.prestigeKey=self.add(page,'声望','PvE 声望等级','p','Info.PrestigeLevels.pve',0,len(elements),
+            note='修改时普通声望归零，切换至 PvE 展示')
+        self.progressNotes.append(f"普通声望 {levels['regular']} · PvE {levels['pve']} / {len(elements)}。修改等级会同步展示模式，不发放声望奖励。")
+
+    def pass_summary(self,table):
+        passes=table['battlePasses']
+        progress=self.pmc['BattlePassProgress']
+        def indexed(data):
+            if isinstance(data,list):
+                result={x.get('battlePassId') or x.get('id') or x.get('_id'):x for x in data}
+                req(len(result)==len(data) and None not in result,'重复编号')
+                return result
+            if 'battlePassId' in data:return {data['battlePassId']:data}
+            return data
+        passes=indexed(passes);entries=indexed(progress)
+        candidates=[(key,p) for key,p in entries.items() if key in passes and p.get('completed',False) is False]
+        req(len(candidates)==1,'无法定位当前通行证')
+        key,entry=candidates[0]
+        obtained=entry['obtainedRewardIds']
+        req(isinstance(obtained,list) and len(set(obtained))==len(obtained),'领取记录异常')
+        rewards={}
+        pages=passes[key]['pages']
+        for page in pages.values() if isinstance(pages,dict) else pages:
+            for rid,r in indexed(page['rewards']).items():
+                req(isinstance(rid,str) and rid and rid not in rewards and whole(r['cost']),'奖励异常')
+                rewards[rid]=r['cost']
+        req(rewards and set(obtained)<=rewards.keys(),'奖励不完整')
+        cost=sum(rewards[k] for k in rewards.keys()-set(obtained))
+        req(whole(cost),'余额超限')
+        self.passCost=cost
+        self.progressNotes.append(f'通行证 {len(pages)} 页 · 已领取 {len(obtained)} / {len(rewards)} · 剩余共需 {cost:,} 份通用文件。')
+
+    def scav_fields(self):
+        scav=self.doc(self.profile)['characters'].get('scav')
+        if not isinstance(scav,dict) or not isinstance(scav.get('Info'),dict):return
+        def add(group,title,path,lo,hi,kind='int',note=''):
+            return self.add('玩家 Scav',group,title,self.profile,('characters','scav')+path,lo,hi,kind,note=note)
+        info=scav['Info']
+        if isinstance(info.get('Nickname'),str):
+            add('基础信息','Scav 昵称',('Info','Nickname'),1,24,'text','下次生成时可能重置')
+        if whole(info.get('Level')) and 1<=info['Level']<=len(self.levels) and whole(info.get('Experience')):
+            add('基础信息','Scav 等级',('Info','Level'),1,len(self.levels),note='与累计经验二选一')
+            add('基础信息','累计经验',('Info','Experience'),0,max(self.levels[-1],info['Experience']))
+        for path,title in [(('Health','Hydration'),'水分'),(('Health','Energy'),'能量')]+[
+                (('Health','BodyParts',k,'Health'),name+'生命') for k,name in BODY.items()]:
+            try:cap=get(scav,path+('Maximum',))
+            except (KeyError,TypeError):continue
+            if type(cap) not in (int,float) or not 0<cap<=10000:continue
+            try:value=get(scav,path+('Current',))
+            except (KeyError,TypeError):continue
+            if type(value) in (int,float):add('生存状态',title,path+('Current',),0,cap,'float')
+
+    def sync_progress(self,parsed,edits,changes):
+        if getattr(self,'prestigeKey',None) and self.prestigeKey in parsed:
+            info=self.pmc['Info'];target=parsed[self.prestigeKey]
+            linked=[(('PrestigeLevels','regular'),0)]
+            for k in ('SelectedPrestigeGameMode','PrestigeGameMode','PrestigeLevel'):
+                if k in info:linked.append(((k,),target if k=='PrestigeLevel' else 'pve'))
+            for path,value in linked:
+                old=get(info,path)
+                if old==value:continue
+                edits[self.profile][('characters','pmc','Info')+path]=value
+                changes.append(dict(name='声望联动 · '+'.'.join(path),old=str(old),new=str(value),file='角色存档'))
+
     def hideout(self):
         hideout=self.pmc.get('Hideout')
         areas=hideout.get('Areas') if isinstance(hideout,dict) else None
@@ -1033,6 +1143,9 @@ class Studio:
                 req(re.fullmatch(r'[0-9]{1,10}',str(x)),v['title']+' 需要非负整数。')
             if typ=='bool':
                 req(x in ('开启','关闭'),'开关值无效。');val=x=='开启'
+            elif typ=='text':
+                req(isinstance(x,str) and 1<=len(x)<=24 and x==x.strip() and x.isprintable(),'Scav 昵称限 1–24 个可见字符，首尾不能有空格。')
+                val=x
             elif typ=='enum':
                 req(x in v['options'],'枚举值无效');val=x
             else:
@@ -1040,10 +1153,15 @@ class Studio:
                 except ValueError as err:raise ValueError(v['title']+'  ·  '+str(err))
             if display(val)==v['value']:continue
             parsed[k]=val
-        lk='p/characters.pmc.Info.Level';ek='p/characters.pmc.Info.Experience'
-        req(not(lk in parsed and ek in parsed),'等级与经验会自动联动。请只改其中一项，另一项点重置。')
-        if lk in parsed:parsed[ek]=self.levels[parsed[lk]-1]
-        elif ek in parsed:parsed[lk]=bisect.bisect_right(self.levels,parsed[ek])
+        for side in ('pmc','scav'):
+            prefix='p/characters.'+side+'.Info.'
+            lk=prefix+'Level';ek=prefix+'Experience'
+            if lk not in parsed and ek not in parsed:continue
+            req(lk in self.fields and ek in self.fields,'缺少等级或经验字段。')
+            req(not(lk in parsed and ek in parsed),'等级和经验自动联动，同一角色请只改一项。')
+            if lk in parsed:parsed[ek]=self.levels[parsed[lk]-1]
+            else:parsed[lk]=bisect.bisect_right(self.levels,parsed[ek])
+        self.sync_progress(parsed,edits,changes)
         for left,right in self.pairs:
             if not left or not right or (left not in parsed and right not in parsed):continue
             def final(k):return float(parsed.get(k,self.fields[k]['value']))
@@ -1523,6 +1641,8 @@ def dispatch(o):
         if TC_KEY in s.fields:
             s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
         result=s.result()
+        result['progressNotes']=getattr(s,'progressNotes',[])
+        result['passCost']=getattr(s,'passCost',-1)
         if getattr(s,'indexed',False):
             try:result['tasks']=s.tasks()
             except (KeyError,ValueError,TypeError,AttributeError):s.notices.append('无法完整读取任务表。')

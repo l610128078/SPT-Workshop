@@ -151,6 +151,12 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("通行证与声望");
+            Fs.Check(d.passCost==7 && Filtered().Count==3,"season information missing");
+            Page("玩家 Scav");
+            Fs.Check(Filtered().Count==12,"scav health fields missing");
+            Page("技能专精");
+            Fs.Check(Filtered().Count==2 && Filtered().All(f=>f.tag=="技能点数"),"skill filter failed");
             Page("任务管理");
             Fs.Check(d.tasks.Length==1 && d.tasks[0].code==2 && d.tasks[0].fixedTask,"quest table missing");
             focusQuest="task";Render();

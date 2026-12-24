@@ -36,6 +36,7 @@ namespace Harbor
  public class MaterialReport {public Need[] rows;public Finding[] issues;}
  public class QuestRow {public string id,title,trader,state;public int code;public bool paid,fixedTask;public string[] parents,children,conditions,rewards;}
  public class Data {
+    public string[] progressNotes; public int passCost;
     public QuestRow[] tasks;
     public MaterialReport materials;
     public Overview overview;
@@ -181,11 +182,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
-        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
+        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==4||i==12||i==19)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==4||i==14||i==21)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -234,7 +235,7 @@ namespace Harbor
     void Page(string n){
         if(d==null)return;
         if(d.pending)n="历史与还原";
-        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="智能仓库"||page=="任务管理"||page=="物品目录"))
+        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="智能仓库"||page=="任务管理"||page=="技能专精"||page=="玩家 Scav"||page=="通行证与声望"||page=="物品目录"))
             filters[page]=new ViewState{query=Search.Text,category=Groups.SelectedItem as string,index=current,changed=only};
         remember=true;
         focusQuest=null;page=n;current=0;only=false;Info("");
@@ -288,6 +289,7 @@ namespace Harbor
             L("Intro").Text=page=="仓库管理"?d.stash:total+" 项设置    ·    可按名称和配置字段搜索    ·    右侧箭头可重置单项";
             if(page=="藏身处设施")L("Intro").Text="下拉选择目标等级，或一键升满当前筛选结果（含所有分页）。预览并应用后生效。";
             if(current*pageSize>=total)current=0;
+            ProgressTools(rows);
             string last=null;
             foreach(var f in rows.Skip(current*pageSize).Take(pageSize)){
                 if(last!=f.group){Head(f.group);last=f.group;}
@@ -305,11 +307,53 @@ namespace Harbor
         if(val==f.value)draft.Remove(id);else draft[id]=val;
         Status();
     }
+    void ProgressTools(List<Field> rows){
+        var tools=new WrapPanel{Margin=new Thickness(0,0,0,10)};
+        Action<string,Action> add=(name,action)=>{
+            var button=Btn(name,action);button.Margin=new Thickness(0,0,8,4);tools.Children.Add(button);
+        };
+        if(page=="通行证与声望"){
+            L("Intro").Text="只调整已选 PMC，奖励仍需在游戏中领取。所有联动变化请在预览中核对。";
+            foreach(string hint in d.progressNotes??new string[0])AddHelp(hint);
+            var balance=rows.FirstOrDefault(f=>f.group=="通用文件");
+            if(d.passCost>=0 && balance!=null)add("补足通用文件",()=>{
+                int currentValue;
+                if(!Int32.TryParse(draft.ContainsKey(balance.id)?draft[balance.id]:balance.value,out currentValue)||currentValue<0){
+                    Info("请先输入有效的通用文件余额。");return;
+                }
+                Change(balance.id,Math.Max(Math.Max(currentValue,Int32.Parse(balance.value)),d.passCost).ToString());
+                Render();
+            });
+            if(fields.ContainsKey("p/characters.pmc.TarCoinBalance"))add("编辑 TarCoin",()=>Locate("仓库管理","TarCoinBalance"));
+        }else if(page=="技能专精"){
+            var skills=rows.Where(f=>f.tag=="技能点数").ToList();
+            if(skills.Count>0)add("筛选技能升至 51 级 · "+skills.Count,()=>{
+                foreach(var field in skills)Change(field.id,"5100");
+                Render();Info("已暂存当前筛选的常规技能（含全部分页），不改变武器专精。");
+            });
+        }else if(page=="角色属性"||page=="玩家 Scav"){
+            var status=rows.Where(f=>f.group=="生存状态"||f.group=="当前状态").ToList();
+            if(status.Count>0)add("恢复筛选项至上限",()=>{
+                foreach(var field in status)Change(field.id,field.max.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Render();
+            });
+            if(page=="玩家 Scav"){
+                L("Intro").Text="编辑当前存档的玩家 Scav。重新生成角色时，游戏可能重置昵称和状态。";
+                string cooldown="p/characters.pmc.Info.SavageLockTime";
+                if(fields.ContainsKey(cooldown))add(draft.ContainsKey(cooldown)?"撤下冷却重置":"重置 Scav 冷却",()=>{
+                    Change(cooldown,draft.ContainsKey(cooldown)?"关闭":"开启");Render();
+                });
+            }
+        }
+        if(tools.Children.Count>0)Body.Children.Add(tools);
+    }
     void Row(Field f){
         var row=new DockPanel();var outer=Card(row);
         string val=draft.ContainsKey(f.id)?draft[f.id]:f.value;
         var reset=Btn("\uE7A7",()=>{draft.Remove(f.id);double y=F<ScrollViewer>("Scroll").VerticalOffset;Render();F<ScrollViewer>("Scroll").ScrollToVerticalOffset(y);});
         reset.FontFamily=new FontFamily("Segoe MDL2 Assets");reset.ToolTip="还原为 "+f.value;reset.MinWidth=30;reset.Padding=new Thickness(4,0,4,0);Right(row,reset,32);
+        if(f.group=="获取额度" && page=="通行证与声望")
+            Right(row,Btn("恢复额度",()=>{Change(f.id,f.max.ToString());Render();}));
         Action mark=()=>{bool on=draft.ContainsKey(f.id);outer.BorderBrush=Col(on?"#B38851":"#2A3639");reset.Foreground=Col(on?mint:secondary);reset.IsEnabled=on;};
         if(f.kind=="bool"){
             var b=Btn(val,null);Action style=()=>{bool on=(string)b.Content=="开启";b.Foreground=Col(on?"#86E1BA":secondary);b.Background=Col(on?"#203D35":"#283236");};
@@ -600,7 +644,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.0.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.1.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

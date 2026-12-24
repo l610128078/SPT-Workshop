@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v2.0.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v2.1.0-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -134,6 +134,14 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     dump(db/'templates/handbook.json',{'Items':[{'Id':tid}]})
     example=json.loads(profile.read_bytes())
     example['characters']['pmc']['Quests']=[dict(qid='task',status=2)]
+    example['characters']['scav']=dict(Info=dict(Nickname='Scav',Level=1,Experience=0),Health=health)
+    person=example['characters']['pmc']
+    person['Info'].update(PrestigeLevels=dict(regular=1,pve=0),PrestigeLevel=1,SelectedPrestigeGameMode='regular')
+    person.update(BattlePassProgress={'demo':dict(obtainedRewardIds=['a'])}, BattlePassUniversalDocumentBalance=0,
+                  battlePassDocumentLimitData=dict(demo=dict(totalLimit=30,remainingLimit=1,refreshTime=50)))
+    person['Skills']['Common'].extend([dict(Id='FirstAid',Progress=10),dict(Id='BotReload',Progress=1)])
+    dump(db/'templates/prestige.json',dict(elements=[dict(id='a'),dict(id='b')]))
+    dump(db/'season/battlePass.json',dict(battlePasses=dict(demo=dict(pages=[dict(rewards=[dict(id='a',cost=3),dict(id='b',cost=7)])]))))
     dump(profile,example)
     dump(db/'templates/quests.json',dict(task=dict(
         rewards=dict(Success=[dict(type='Item',value=500,items=[dict(_id='reward',_tpl=tid,upd=dict(StackObjectsCount=500))])]),
@@ -156,6 +164,22 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     assert disk()==before
     helper.unlink()
     state=call('load')
+    assert state['passCost']==7
+    edit=dict(who=name,fp=state['fp'],values={'p/characters.scav.Info.Nickname':'新角色',
+        'p/characters.scav.Info.Level':'2','p/characters.pmc.Info.PrestigeLevels.pve':'2',
+        'p/characters.pmc.BattlePassUniversalDocumentBalance':'7',
+        'p/characters.pmc.battlePassDocumentLimitData.demo.remainingLimit':'30'})
+    plan=call('preview',**edit)
+    assert disk()==before
+    call('apply',digest=plan['digest'],**edit)
+    updated=json.loads(profile.read_bytes())['characters']
+    assert updated['scav']['Info']==dict(Nickname='新角色',Level=2,Experience=1000)
+    assert updated['pmc']['Info']['Level']==1 and updated['pmc']['Info']['PrestigeLevels']==dict(regular=0,pve=2)
+    assert updated['pmc']['battlePassDocumentLimitData']['demo']==dict(totalLimit=30,remainingLimit=30,refreshTime=50)
+    assert updated['pmc']['BattlePassUniversalDocumentBalance']==7
+    call('undo',who=name,side=name,whole=False)
+    assert disk()==before
+    print('PASS Scav, PMC prestige, document limit, balance and exact undo')
     req_task=dict(who=name,fp=state['fp'],task=dict(id='task',code=4,sync=True))
     preview=call('preview',**req_task)
     assert disk()==before and preview['stacks']==1
