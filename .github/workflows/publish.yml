@@ -1,0 +1,47 @@
+name: Publish SPT Workshop v1.8.0
+on:
+  push:
+    branches: [publish/v1.8.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: l610128078/SPT-Workshop
+      GH_TOKEN: ${{ github.token }}
+      FILE: SPT-Workshop-v1.8.0-5.0.0-48982-Win64.zip
+      EXPECTED: 4a91db1262546428e6d79eba73c5d1477bcb514292075af19fd499f9cce434ca
+    steps:
+      - name: Verify tested Windows package
+        run: |
+          set -euo pipefail
+          gh run download 51606179863 -n SPT-Workshop-v1.8.0-Win64
+          echo "$EXPECTED  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and verify release
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          适用于 SPT 5.0.0 / 48982，Windows 64 位。请下载下方 Win64.zip 运行包。
+
+          ### 修改器 → 智能概览
+          - 查看角色、任务、战绩与商人进度，体检提示异常但不会自动修复。
+          - 查看仓库与箱包估值，按数量、单价、总价排序，无报价不计入小计。
+          - 可定位到仓库移除页或进入编辑。切页保留搜索、分类、分页和草稿。
+
+          ### 升级
+
+          退出游戏、启动器、服务端和工坊，备份后将运行包内容合并到原工坊目录。保留原模组库、存档备份、Tuner/history 和 Tuner/state.json。
+
+          SHA-256（Win64.zip）
+
+          4a91db1262546428e6d79eba73c5d1477bcb514292075af19fd499f9cce434ca
+          NOTES
+          gh release create v1.8.0 "$FILE" --target 8b56aafe23f23bda9ed829cbfe7a116ad42ab4e1 --title "SPT 工坊 v1.8.0 · 智能概览与仓库估值" --notes-file notes.md --latest
+          gh release view v1.8.0 --json url,isDraft,isPrerelease,tagName,targetCommitish
+          gh release download v1.8.0 -p "$FILE" -D verify
+          echo "$EXPECTED  verify/$FILE" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
