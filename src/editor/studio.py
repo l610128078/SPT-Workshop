@@ -357,6 +357,7 @@ class Studio:
         self.levels=list(itertools.accumulate(x['exp']for x in self.globals['exp']['level']['exp_table']))
         self.traders={x['traderId']:x['_name'].capitalize() for x in self.doc(CFG+'trader.json')['updateTime']}
         self.rules()
+        if (self.rt/CFG/"location.json").is_file():self.wave_fields()
         self.items={};self.stacks={};self.stockRows=[];self.removable={}
         if self.who:
             self.pmc=self.doc(self.profile)['characters']['pmc']
@@ -514,6 +515,85 @@ class Studio:
         for i in range(24):a(cl,'每小时温度',f'{i:02d} 时 · 温度 °C','weather',('weather','temperature','byInRaidHour',i),-50,55)
 
 
+    def wave_fields(self):
+        page='波次与首领'
+        location=self.doc(CFG+'location.json')
+        self.waveLinks={}
+        waves=location.get('customWaves') or {}
+        pmc=self.doc(CFG+'pmc.json')
+        self.add(page,'全局开关','加载附加波次','location','addCustomBotWavesToMaps',note='同时影响已有附加波次')
+        self.add(page,'全局开关','替换原生 PMC 波次','pmc','removeExistingPmcWaves',note='影响全部地图，修改前核对各地图 PMC 数量')
+        for m,label in MAPS.items():
+            if not (self.rt/mp(m)).is_file():continue
+            try:base=self.doc(mp(m))
+            except (ValueError,OSError):continue
+            if not isinstance(base,dict):continue
+            limit=base.get('EscapeTimeLimitPVE') or base.get('EscapeTimeLimit') or 40
+            if not isinstance(limit,(float,int)) or not 1<=limit<=600:continue
+            maxTime=int(limit*60)-1
+            for i,w in enumerate((pmc.get('customPmcWaves') or {}).get(m) or []):
+                if not isinstance(w,dict) or w.get('BossName') not in ('pmcBEAR','pmcUSEC'):continue
+                title=f"PMC {i+1} · "+w['BossName'][3:]
+                def wave(k,n,*args,**kw):
+                    return self.add(page,label,title+' · '+n,'pmc',('customPmcWaves',m,i,k),*args,**kw)
+                wave('BossChance','概率 %',0,100,'float',tag='PMC 概率')
+                wave('Time','出现秒数',-1,maxTime,'float')
+                wave('IgnoreMaxBots','忽略上限')
+                for k,n in [('BossDifficult','队长难度'),('BossEscortDifficult','随从难度')]:
+                    wave(k,n,typ='enum',options=['easy','normal','hard','impossible'])
+                wave('BossEscortAmount','随从数',typ='enum',options=[str(x) for x in range(10)],note='原值含逗号表示随机抽取')
+            if not all(isinstance(waves.get(k),dict) and isinstance(waves[k].get(m,[]),list) for k in ('normal','boss')):continue
+            def field(kind,k,title,default,lo=0,hi=100,options=None):
+                key=self.add(page,label,title,'location',('customWaves',kind,m,'plan',k),lo,hi,
+                    'enum' if options else 'int',virtual=default,options=options,note='仅追加，保留原波次')
+                self.waveLinks[key]=(kind,m,k,base,maxTime)
+            if any(w.get('WildSpawnType')=='assault' for w in base.get('waves') or []):
+                field('normal','count','追加 Scav 波数',0,0,20)
+                field('normal','size','每波人数',2,1,15)
+                field('normal','start','首波秒数',30,0,maxTime)
+                field('normal','step','间隔秒数',120,15,3600)
+                field('normal','level','Scav 难度','normal',options=['easy','normal','hard','impossible'])
+            names=sorted({w['BossName'] for w in base.get('BossLocationSpawn') or [] if str(w.get('BossName','')).startswith('boss')
+                and not w.get('TriggerId') and not w.get('TriggerName') and 'pve' in (w.get('SpawnMode') or ['pve'])})
+            if names:
+                field('boss','name','追加本地图首领','不追加',options=['不追加',*names])
+                field('boss','chance','附加首领概率 %',50,1,100)
+                field('boss','start','附加首领秒数',-1,-1,maxTime)
+    def plan_waves(self,parsed,edits,changes):
+        groups=defaultdict(dict)
+        for key,link in getattr(self,'waveLinks',{}).items():
+            if key in parsed:groups[link[:2]]['link']=link
+        for key,(kind,m,k,base,end) in getattr(self,'waveLinks',{}).items():
+            if (kind,m) in groups:
+                f=self.fields[key]
+                groups[kind,m][k]=parsed.get(key,f['value'] if f['kind']=='enum' else int(f['value']))
+        for (kind,m),v in groups.items():
+            base,end=v['link'][3:]
+            file=CFG+'location.json';loc=self.doc(file)
+            req(parsed.get('location/addCustomBotWavesToMaps',loc.get('addCustomBotWavesToMaps')) is True,'追加前请开启加载附加波次。')
+            original=loc['customWaves'][kind].get(m,[])
+            new=[]
+            if kind=='normal':
+                req(v['count']>0,'请设置追加 Scav 波数。')
+                req(v['start']+(v['count']-1)*v['step']<=end,'最后一波超出战局时长。')
+                samples=[w for w in base['waves'] if w.get('WildSpawnType')=='assault']
+                seq=max([w.get('number',0) for w in base['waves']+original]+[0])+1
+                for j in range(v['count']):
+                    sec=v['start']+v['step']*j
+                    new.append(dict(samples[j%len(samples)],number=seq+j,time_min=sec,time_max=sec,
+                        slots_min=v['size'],slots_max=v['size'],BotPreset=v['level'],SpawnMode=['pve']))
+                detail=f"{v['count']} 波 × {v['size']} 人 · {v['start']} 秒起每 {v['step']} 秒 · {v['level']}"
+            else:
+                req(v['name']!='不追加','请选择追加的首领。')
+                w=next(x for x in base['BossLocationSpawn'] if x['BossName']==v['name'] and not x.get('TriggerId')
+                       and not x.get('TriggerName') and 'pve' in (x.get('SpawnMode') or ['pve']))
+                new=[dict(w,BossChance=v['chance'],Time=v['start'],SpawnMode=['pve'],RandomTimeSpawn=False)]
+                detail=f"{v['name']} · {v['chance']}% · {v['start']} 秒"
+            req(not any(all(x.get(k)==w.get(k) for k in w if k!='number') for x in original for w in new),'已有相同附加波次，已阻止重复。')
+            edits[file]['customWaves',kind,m]=original+new
+            title=MAPS[m]+' · 追加 '+('Scav' if kind=='normal' else '首领')
+            self.titles['rules'].append(title)
+            changes.append(dict(name=title+' · '+detail,old=str(len(original))+' 波',new=str(len(original+new))+' 波',file='location.json'))
     def player(self):
         a=self.add;p=self.pmc
         a('角色属性','等级与进度','PMC 等级','p','Info.Level',1,len(self.levels),note='修改时同步到该等级的起始经验')
@@ -1212,8 +1292,10 @@ class Studio:
             if not left or not right or (left not in parsed and right not in parsed):continue
             def final(k):return float(parsed.get(k,self.fields[k]['value']))
             req(final(left)<=final(right),self.fields[left]['group']+' · '+self.fields[left]['title']+' 不能高于上限。')
+        self.plan_waves(parsed,edits,changes)
         targets={};balances={}
         for k,val in parsed.items():
+            if k in getattr(self,"waveLinks",{}):continue
             v=self.fields[k];f,path=self.links[k]
             if display(val)==v['value']:continue
             if v['page']=='藏身处设施':
