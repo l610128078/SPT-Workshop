@@ -1,0 +1,48 @@
+name: Publish SPT Workshop v2.0.0
+on:
+  push:
+    branches: [publish/v2.0.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: l610128078/SPT-Workshop
+      GH_TOKEN: ${{ github.token }}
+      FILE: SPT-Workshop-v2.0.0-5.0.0-48982-Win64.zip
+      EXPECTED: f7ecd034013953f211b7876476ed8a1c5e33c33e54a9d996b8471d12b18543ff
+    steps:
+      - name: Verify tested Windows package
+        run: |
+          set -euo pipefail
+          gh run download 51676326096 -n SPT-Workshop-v2.0.0-Win64
+          echo "$EXPECTED  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and verify release
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          适用于 SPT 5.0.0 / 48982，Windows 64 位。请下载下方 Win64.zip 运行包。
+
+          ### 修改器 → 任务管理
+          - 按任务名称、ID、商人及状态查找，浏览前置和后续任务、接取条件、奖励清单，可跳转智能仓库查材料。
+          - 仅改状态不发奖励。完成并同步奖励会跳过目标、不扣交付材料，直接发放支持的经验、物品、技能进度、商人好感和交易解锁。各操作单独预览，支持历史撤销。
+          - 仅支持已入档固定任务。已有完成记录会阻止重复领取。重复任务、制作配方、成就等特殊奖励请在游戏内结算。空间不足或奖励无法完整处理会中止写入。
+          - 已通过 Windows 模拟存档与窗口集成测试，尚未进行游戏内实测。
+
+          ### 升级
+
+          退出游戏、启动器、服务端和工坊，备份后将运行包内容合并到原工坊目录。保留原模组库、存档备份、Tuner/history 和 Tuner/state.json。
+
+          SHA-256（Win64.zip）
+
+          f7ecd034013953f211b7876476ed8a1c5e33c33e54a9d996b8471d12b18543ff
+          NOTES
+          gh release create v2.0.0 "$FILE" --target a4c03de5c8735e235e426153bae28f8f18a6fb61 --title "SPT 工坊 v2.0.0 · 任务管理与奖励同步" --notes-file notes.md --latest
+          gh release view v2.0.0 --json url,isDraft,isPrerelease,tagName,targetCommitish
+          gh release download v2.0.0 -p "$FILE" -D verify
+          echo "$EXPECTED  verify/$FILE" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
