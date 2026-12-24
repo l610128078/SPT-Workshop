@@ -22,9 +22,9 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     dump(cfg/'quest.json',{'repeatableQuests':[]})
     dump(cfg/'weather.json',{'acceleration':7,'weather':{'weatherPresetWeight':{'default':{'SUNNY':50}}}})
     dump(db/'globals.json',{'config':{'exp':{'level':{'exp_table':[{'exp':0},{'exp':1000},{'exp':3000}]}},'SavagePlayCooldown':1500}})
-    def call(cmd,**other):
+    def call(cmd,bom=False,**other):
         p=subprocess.run([str(tool/'Tuner/runtime/python.exe'),'-I','-B','-X','utf8',str(tool/'Tuner/src/studio.py')],cwd=parent,
-          input=json.dumps({'cmd':cmd,**other}).encode(),capture_output=True,timeout=30)
+          input=json.dumps({'cmd':cmd,**other}).encode('utf-8-sig' if bom else 'utf-8'),capture_output=True,timeout=30)
         assert p.returncode==0,p.stderr
         res=json.loads(p.stdout)
         if res.get('error'):raise ValueError(res['error'])
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     (rt/'CustomLauncher.exe').rename(rt/'Launcher.exe')
     print('PASS standard, short, mixed and renamed hosts; ambiguous, unrelated and incompatible hosts refused')
     state=call('load')
+    assert call('load',bom=True)['fp']==state['fp']
     assert not state['who'] and state['fields']
     print('PASS clean install with no profiles in Unicode path')
     assert all(not f['id'].startswith('globals/') for f in state['fields'])

@@ -1052,5 +1052,5 @@ def dispatch(o):
     view['digest']=digest
     return view
 if __name__=='__main__':
-    try:print(enc(dispatch(json.load(sys.stdin))))
+    try:print(enc(dispatch(js(sys.stdin.buffer.read()))))
     except Exception as err:print(enc(dict(error=str(err)or type(err).__name__)))
