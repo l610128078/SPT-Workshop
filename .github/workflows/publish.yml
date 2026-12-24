@@ -1,0 +1,49 @@
+name: Publish SPT Workshop v1.9.0
+on:
+  push:
+    branches: [publish/v1.9.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: l610128078/SPT-Workshop
+      GH_TOKEN: ${{ github.token }}
+      FILE: SPT-Workshop-v1.9.0-5.0.0-48982-Win64.zip
+      EXPECTED: e3709e4596eb4310e99ab78a8ce366df3f206f0ff3eae5cdaafa4b3bdd068e66
+    steps:
+      - name: Verify tested Windows package
+        run: |
+          set -euo pipefail
+          gh run download 51608340583 -n SPT-Workshop-v1.9.0-Win64
+          echo "$EXPECTED  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and verify release
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          适用于 SPT 5.0.0 / 48982，Windows 64 位。请下载下方 Win64.zip 运行包。
+
+          ### 修改器 → 智能仓库
+          - 按已接任务剩余交付量和藏身处下一级材料统计缺口，含仓库内的箱包，不含随身装备。优先分配带勾需求，同等条件下任务优先。
+          - 支持按名称、用途、模板 ID 搜索，筛选任务、藏身处和手动核对项。可以单项补齐、勾选多项或补齐筛选结果的所有分页。
+          - 补齐先加入待添加清单，可在物品目录撤下，预览确认后写入，支持历史撤销。不会交任务或升级设施。
+          - 可替代、特殊耐久、组装等手动核对项不参与自动预留和补齐。请将其他仓库编辑和设施等级变更分开应用。
+          - 已通过 Windows 模拟存档与窗口集成测试，尚未进行游戏内实测。
+
+          ### 升级
+
+          退出游戏、启动器、服务端和工坊，备份后将运行包内容合并到原工坊目录。保留原模组库、存档备份、Tuner/history 和 Tuner/state.json。
+
+          SHA-256（Win64.zip）
+
+          e3709e4596eb4310e99ab78a8ce366df3f206f0ff3eae5cdaafa4b3bdd068e66
+          NOTES
+          gh release create v1.9.0 "$FILE" --target 2351eb7fd38b228b7d35e1cb48ed21c1708a960a --title "SPT 工坊 v1.9.0 · 智能仓库与材料补齐" --notes-file notes.md --latest
+          gh release view v1.9.0 --json url,isDraft,isPrerelease,tagName,targetCommitish
+          gh release download v1.9.0 -p "$FILE" -D verify
+          echo "$EXPECTED  verify/$FILE" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
