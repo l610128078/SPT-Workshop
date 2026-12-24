@@ -504,6 +504,8 @@ namespace Harbor
         L("Intro").Text="仓库外层    "+d.cols+" × "+d.lines+"    拖到空位后预览。配件按保守尺寸估算。";
         if(d.tiles==null){AddHelp("无法核对当前角色仓库尺寸、模板或特殊槽位。");return;}
         var tools=new WrapPanel();
+        tools.Children.Add(Btn("自动排列",()=>PreviewChanges(new{organize="sort"})));
+        tools.Children.Add(Btn("合并堆叠",()=>PreviewChanges(new{organize="merge"})));
         tools.Children.Add(Btn("预览移动",Preview));
         tools.Children.Add(Btn("重置布局",()=>{moves.Clear();Render();}));
         Body.Children.Add(tools);
@@ -545,6 +547,20 @@ namespace Harbor
         Body.Children.Clear();total=0;V("Pager",false);
         V("Placeholder",Search.Text.Length==0);F<ScrollViewer>("Scroll").ScrollToTop();
         B("Only").Foreground=Col(only?mint:secondary);
+        if(page=="仓库管理"){
+            var batch=new WrapPanel();
+            Action<string,bool> stage=(suffix,on)=>{
+                int count=0;
+                foreach(var f in Filtered().Where(x=>x.id.EndsWith(suffix)).ToList()){
+                    Change(f.id,suffix=="Durability"?f.max.ToString(System.Globalization.CultureInfo.InvariantCulture):on?"开启":"关闭");count++;
+                }
+                Render();Info("已处理当前筛选的 "+count+" 项，预览后写入。");
+            };
+            batch.Children.Add(Btn("筛选项修至上限",()=>stage("Durability",true)));
+            batch.Children.Add(Btn("标为战局发现",()=>stage("SpawnedInSession",true)));
+            batch.Children.Add(Btn("取消战局发现",()=>stage("SpawnedInSession",false)));
+            Body.Children.Add(batch);
+        }
         if(page=="快捷方案")Presets();
         else if(page=="可视化仓库")Board();
         else if(page=="个性化")Personalize();
@@ -954,7 +970,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/3.0.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/3.1.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;
@@ -1197,7 +1213,7 @@ namespace Harbor
         if(moves.Count>0){
             if(task!=null||PendingCount!=moves.Count){Info("仓库移动需要单独应用，请先重置布局或清除其他草稿。");return;}
             task=new{moves};
-        }else if(task!=null && PendingCount>0){Info("请先应用或清空其他草稿，任务需要单独预览。");return;}
+        }else if(task!=null && PendingCount>0){Info("请先应用或清空其他草稿，此操作需要单独预览。");return;}
         if(queued.Keys.Any(Planned)&&MaterialConflict()){Info("补齐材料请与手动增删、仓库编辑和藏身处升降级分开应用。");return;}
         if(UnattachedLetter && !Ask("这封邮件没有附件。继续应用其他修改将丢弃邮件草稿，确认继续？"))return;
         Wait(true,"正在验证修改和还原记录");

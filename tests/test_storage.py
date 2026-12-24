@@ -10,6 +10,20 @@ class Storage(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         self.path.with_name('SPTWorkshop.Rules.dll').touch()
         store(self.path,dict(grids={},items={}))
+    def test_organize(self):
+        import copy
+        c=copy.deepcopy(self.items[2]);c['_id']='another';c['location']['x']=2;c['upd']['StackObjectsCount']=25
+        self.items.append(c)
+        s=self.load();raw=self.file.read_bytes()
+        plan,view=s.prepare({},[],task=dict(organize='merge'))
+        self.assertEqual(view['removed'],1)
+        h=History(self.rt,self.rt,lambda:None);h.commit(plan,s.titles)
+        self.assertEqual(js(self.file.read_bytes())['characters']['pmc']['Inventory']['items'][2]['upd']['StackObjectsCount'],85)
+        h.undo(s.who);self.assertEqual(self.file.read_bytes(),raw)
+        c['upd']['SpawnedInSession']=True;c['location']['y']=1
+        s=self.load()
+        with self.assertRaises(ValueError):s.prepare({},[],task=dict(organize='merge'))
+        self.assertTrue(s.prepare({},[],task=dict(organize='sort'))[0])
     def test_move(self):
         s=self.load()
         self.assertEqual(len(s.layout()),2)

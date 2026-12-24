@@ -1419,6 +1419,45 @@ class Studio:
                               qty=(r.get('upd') or {}).get('StackObjectsCount',1)))
         return cells
 
+    def organize(self,action,ops,changes):
+        if action=='sort':
+            cells=self.layout()
+            occupied=[0]*self.height;moves={};starts={}
+            for c in sorted(cells,key=lambda v:(-v['h'],-v['w'],v['title'])):
+                w,h=c['w'],c['h']
+                req(0<w<=self.width and 0<h<=self.height,'物品尺寸超限。')
+                mask=(1<<w)-1
+                for n in range(starts.get((w,h),0),self.width*(self.height-h+1)):
+                    y,x=divmod(n,self.width)
+                    if x+w>self.width or any(row&(mask<<x) for row in occupied[y:y+h]):continue
+                    for j in range(y,y+h):occupied[j]|=mask<<x
+                    moves[c['uid']]=[x,y];starts[w,h]=n+1
+                    break
+                else:raise ValueError('现有空间无法完成自动排列，原布局已保留。')
+            self.plan_layout(dict(moves=moves),ops,changes)
+            return []
+        req(action=='merge','整理操作无效。')
+        groups=defaultdict(list);drop=[]
+        for c in self.layout():
+            uid=c['uid'];r=self.byid[uid];tid=r['_tpl']
+            if self.removable.get(uid)!={uid} or set(r)-{'_id','_tpl','parentId','location','slotId','upd'}:continue
+            u=r.get('upd') or {}
+            cap=self.items[tid]['_props'].get('StackMaxSize',1)
+            if set(u)-{'StackObjectsCount','SpawnedInSession'} or not 1<=c['qty']<cap:continue
+            if type(c['qty'])!=int or type(cap)!=int or 'StackObjectsCount' not in u:continue
+            groups[tid,cap,u.get('SpawnedInSession',False)].append(c)
+        for (_,cap,_),group in groups.items():
+            if len(group)<2:continue
+            total=sum(c['qty'] for c in group)
+            for c in group:
+                n=min(total,cap);total-=n
+                if n==0:drop.append(c['uid'])
+                elif n!=c['qty']:
+                    ops[BAG+(c['i'],'upd','StackObjectsCount')]=n
+                    changes.append(dict(name='合堆 · '+c['title'],old=str(c['qty']),new=str(n),file='角色存档'))
+        self.titles[self.who].append('合并堆叠')
+        return drop
+
     def plan_layout(self,action,ops,changes):
         cells=self.layout()
         moves=action['moves']
@@ -1441,7 +1480,8 @@ class Studio:
         self.titles=defaultdict(list);edits=defaultdict(dict);changes=[];parsed={}
         if task is not None:
             req(not (values or cart or remove or mail),'任务请单独预览和应用。')
-            if 'moves' in task:self.plan_layout(task,edits[self.profile],changes)
+            if 'organize' in task:remove=self.organize(task['organize'],edits[self.profile],changes)
+            elif 'moves' in task:self.plan_layout(task,edits[self.profile],changes)
             else:cart=self.plan_task(task,edits[self.profile],changes)
         for tid in {k.split('.')[1] for k in values if k.startswith('settings/items.') and k.count('.')==2}:self.template_fields(tid)
         for k,x in values.items():
