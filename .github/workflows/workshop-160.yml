@@ -1,0 +1,44 @@
+name: Build SPT Workshop v1.6.0
+on:
+  push:
+    branches: [publish/v1.6.0]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 35f8ea6f7359844ea6c08a3e728fb40150cd79de
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: ./build.ps1 -Test
+      - name: Publish v1.6.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Get-Item dist/SPT-Workshop-v1.6.0-5.0.0-48982-Win64.zip
+          $hash = (Get-FileHash $zip).Hash
+          $notes = @"
+          适用于 SPT 5.0.0 / EFT 48982，Windows 10/11 x64，.NET Framework 4.8。
+
+          ### 模组导入
+          支持直接选择或拖入 RAR 和 7z，保留 ZIP、DLL 和文件夹导入。内置 7-Zip 26.06 组件，用户无需另装解压软件。加密或分卷压缩包请先自行解压，再导入文件夹。
+
+          ### 模组库
+          - 单个模组启停后就地更新，保留列表顺序和滚动位置。共用安装路径的冲突状态同步更新。
+          - 勾选多项或使用「全选当前」，批量启用或停用。切换筛选和搜索时清空选择，已处于目标状态的项目自动跳过。
+          - 手动安装的模组需先接管。检测到目标冲突时停止整批操作。
+
+          ### 更新
+          退出游戏、服务端、启动器和工坊，备份原工坊目录。下载下方 Win64.zip，完整解压到原程序所在目录，合并覆盖程序文件，保留原有配置、模组库和历史记录。请同时保留 7z.dll、7-Zip-License.txt 和 7z2606-src.tar.xz。启动 SPT-ModManager.exe。
+
+          已通过 Windows 模拟测试，未做真实游戏实测。SHA-256 为 $hash
+          "@
+          gh release create v1.6.0 $zip.FullName --repo l610128078/SPT-Workshop --target 35f8ea6f7359844ea6c08a3e728fb40150cd79de --title "SPT 工坊 v1.6.0 · RAR / 7z 导入、批量启停与列表位置保持" --notes $notes --latest
