@@ -1,0 +1,53 @@
+name: Publish SPT Workshop v1.7.2
+on:
+  push:
+    branches: [publish/v1.7.2]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: l610128078/SPT-Workshop
+      GH_TOKEN: ${{ github.token }}
+      FILE: SPT-Workshop-v1.7.2-5.0.0-48982-Win64.zip
+      EXPECTED: ff6ef873e522761e82c8b268ab9f73bbe03e1f127cb75b880abafbb74127ea53
+    steps:
+      - name: Verify tested Windows package
+        run: |
+          set -euo pipefail
+          gh run download 51603674899 -n SPT-Workshop-v1.7.2-Win64
+          echo "$EXPECTED  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and verify release
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          适用于 SPT 5.0.0 / 48982，Windows 64 位。请下载下方 Win64.zip 运行包。
+
+          ### 从原压缩包接管模组
+
+          - 在「模组库 → 手动安装」选择一个或多个项目，再选择原始 ZIP、RAR 或 7z 压缩包。工坊按安装路径匹配，重新导入并启用。
+          - **确认后会替换同路径文件，包括压缩包中的同名配置。** 原件备份在工坊的 AdoptBackup 目录，保留模组文件夹中原包未包含的本地文件。
+          - 一个包包含多个已安装插件时，请一并勾选。同名双端项目需要完整的双端包。接管后保留筛选和滚动位置。
+
+          ### 仓库货币编辑
+
+          - 支持卢布、美元、欧元、GP 币和 TarCoin。普通货币按本地模板自动拆堆，TarCoin 修改所选 PMC 的商店余额。
+          - TarCoin 原值取自该角色首次尚未撤销的 TC 修改。无法核对历史时显示当前值。
+
+          ### 升级
+
+          退出游戏、启动器、服务端和工坊，备份后将运行包内容合并到原工坊目录。保留原模组库、存档备份、Tuner/history 和 Tuner/state.json。
+
+          SHA-256（Win64.zip）
+
+          ff6ef873e522761e82c8b268ab9f73bbe03e1f127cb75b880abafbb74127ea53
+          NOTES
+          gh release create v1.7.2 "$FILE" --target a53020fde317c6e1cc517cb998d039db7aabc925 --title "SPT 工坊 v1.7.2 · 原压缩包接管与仓库货币编辑" --notes-file notes.md --latest
+          gh release view v1.7.2 --json url,isDraft,isPrerelease,tagName,targetCommitish
+          gh release download v1.7.2 -p "$FILE" -D verify
+          echo "$EXPECTED  verify/$FILE" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
