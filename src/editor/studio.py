@@ -125,6 +125,55 @@ def transform(data,patch,reverse=False):
     js(out)
     return out
 
+def check_limits(rt,old,new):
+    grids={};limits={}
+    db=js(read(rt/DB/'templates/items.json'))
+    for tid,entries in old.get('grids',{}).items():
+        for name,values in entries.items():
+            base=next(g['_props'] for g in db[tid]['_props']['Grids'] if g['_name']==name)
+            target=new.get('grids',{}).get(tid,{}).get(name,{})
+            dims=[target.get(k,base[k[0].lower()+k[1:]]) for k in ('CellsH','CellsV')]
+            if any(d<values.get(k,d) for k,d in zip(('CellsH','CellsV'),dims)):grids[tid,name]=dims
+    for tid,values in old.get('items',{}).items():
+        for key,field in [('StackMaxSize','StackObjectsCount'),('MaxDurability','Repairable'),('MaxHpResource','MedKit')]:
+            if key not in values:continue
+            n=new.get('items',{}).get(tid,{}).get(key,db[tid]['_props'][key])
+            if n<values[key]:limits[tid,field]=n
+    if not grids and not limits:return
+    guard(rt/PRO)
+    for path in (rt/PRO).glob('*.json'):
+        if not profile(path.name):continue
+        chars=js(read(path))['characters']
+        for side in ('pmc','scav'):
+            char=chars.get(side) or {}
+            if 'Inventory' not in char:
+                req(side!='pmc','无法核对仓库 '+path.name)
+                continue
+            rows=char['Inventory']['items']
+            parents={r['_id']:r['_tpl'] for r in rows}
+            children=defaultdict(list)
+            for r in rows:children[r.get('parentId')].append(r)
+            for r in rows:
+                tid=r['_tpl'];u=r.get('upd') or {}
+                msg=f"{path.name} {side} 物品 {r['_id']} 超出还原后限制，请先整理或拆分。"
+                for k,v in [('StackObjectsCount',u.get('StackObjectsCount',1)),('Repairable',(u.get('Repairable') or {}).get('MaxDurability',0)),('MedKit',(u.get('MedKit') or {}).get('HpResource',0))]:
+                    if (tid,k) in limits:req(v<=limits[tid,k],msg)
+                dims=grids.get((parents.get(r.get('parentId')),r.get('slotId')))
+                if not dims:continue
+                loc=r['location'];props=db[tid]['_props']
+                w,h=props['Width'],props['Height']
+                todo=list(children[r['_id']]);seen=set()
+                while todo:
+                    child=todo.pop();uid=child['_id']
+                    req(uid not in seen,msg);seen.add(uid)
+                    if isinstance(child.get('location'),dict):continue
+                    cp=db[child['_tpl']]['_props']
+                    w+=sum(max(0,cp.get('ExtraSize'+d) or 0) for d in ('Left','Right'))
+                    h+=sum(max(0,cp.get('ExtraSize'+d) or 0) for d in ('Up','Down'))
+                    todo.extend(children[uid])
+                if loc.get('r') in (1,'Vertical'):w,h=h,w
+                req(0<=loc['x']<=dims[0]-w and 0<=loc['y']<=dims[1]-h,msg)
+
 class History:
     def __init__(self,rt,home,idle):
         self.rt=rt;self.home=home;self.idle=idle
@@ -183,7 +232,8 @@ class History:
         for name,plan in files.items():
             raw=read(movepath(self.rt,name))
             req(sha(raw)==plan['a'],'文件已在外部改变，请重新读取。'+name)
-            self.convert(raw,plan,False)
+            proposed=self.convert(raw,plan,False)
+            if name==RULEFILE:check_limits(self.rt,js(raw),js(proposed))
         self.tx.mkdir(exist_ok=True)
         for entry in add or []:store(self.tx/(entry['id']+'.json'),entry)
         job={'index':before,'next':index,'files':files}
@@ -642,7 +692,7 @@ class Studio:
             ('Damage','弹药伤害',1,2000,'float'),('PenetrationPower','穿透力',0,200,'int'),
             ('ArmorDamage','护甲伤害',0,1000,'float'),('BaseMalfunctionChance','基础故障率',0,1,'float'),
             ('armorClass','防护等级',1,6,'int'),('StackMaxSize','堆叠上限',2,1000000,'int')]:
-            base=props.get(attr)
+            base=self.originalStacks.get(tid,props.get(attr)) if attr=="StackMaxSize" else props.get(attr)
             if type(base) not in (int,float) or not lo<=base<=hi:continue
             current=saved.get(attr,base)
             if attr in ('MaxDurability','MaxHpResource','StackMaxSize'):lo=max(base,current)
@@ -975,6 +1025,19 @@ class Studio:
         itemdata=read(self.rt/DB/'templates/items.json')
         self.catalog_hash=sha(itemdata)
         items=js(itemdata)
+        self.originalStacks={}
+        settings=self.rt/RULEFILE
+        if settings.is_file() and settings.with_name('SPTWorkshop.Rules.dll').is_file():
+            try:
+                rules=self.doc(RULEFILE)
+                for tid,row in rules.get('items',{}).items():
+                    prop=items.get(tid,{}).get('_props',{})
+                    old=prop.get('StackMaxSize');n=row.get('StackMaxSize')
+                    if type(old)==type(n)==int and 2<=old<=n<=1000000:
+                        self.originalStacks[tid]=old
+                        prop['StackMaxSize']=n
+            except (ValueError,TypeError,AttributeError,OSError):
+                self.notices.append('无法读取扩展参数，请核对扩展配置。')
         locale=self.rt/DB/'locales/global'
         lang=js(read(locale/'ch.json')) if (locale/'ch.json').is_file() else js(read(locale/'en.json'))
         self.lang=lang
@@ -1052,6 +1115,12 @@ class Studio:
         storeitem=self.byid.get(sid,{})
         grids=items.get(storeitem.get('_tpl'),{}).get('_props',{}).get('Grids',[])
         self.grid=next((g['_props']for g in grids if g.get('_name')=='hideout'),{})
+        if RULEFILE in self.docs and self.grid:
+            self.grid=self.grid.copy()
+            override=self.docs[RULEFILE].get('grids',{}).get(storeitem['_tpl'],{}).get('hideout',{})
+            for k in ('CellsH','CellsV'):
+                field=k[0].lower()+k[1:];n=override.get(k)
+                if type(n)==int and self.grid[field]<=n<=200:self.grid[field]=n
         self.width=self.grid.get('cellsH',0);self.height=self.grid.get('cellsV',0)
         self.stock=[]
         byparent=defaultdict(list)
