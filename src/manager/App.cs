@@ -91,7 +91,13 @@ namespace Harbor
         ComboBox C(string name){return Find<ComboBox>(name);}
         void Show(string name,bool yes){Find<FrameworkElement>(name).Visibility=yes?Visibility.Visible:Visibility.Collapsed;}
         static Brush Color(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
-        void Alert(string message){MessageBox.Show(w,message,"SPT 模组管理器",MessageBoxButton.OK,MessageBoxImage.Warning);}
+        void Alert(string message){
+#if INTEGRATED
+            throw new InvalidOperationException(message);
+#else
+            MessageBox.Show(w,message,"SPT 模组管理器",MessageBoxButton.OK,MessageBoxImage.Warning);
+#endif
+        }
         bool Confirm(string message,string title){return MessageBox.Show(w,message,title,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
         void Info(string msg,bool warning=false)
         {

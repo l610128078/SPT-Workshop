@@ -16,6 +16,9 @@ namespace Harbor {
             using(var gate=new Mutex(true,@"Local\SPTLocalManager-48982",out owner)){
                 if(!owner)return 2;
                 var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                application.DispatcherUnhandledException+=(s,e)=>{
+                    Console.Error.WriteLine(e.Exception);e.Handled=true;application.Shutdown(1);
+                };
                 application.Dispatcher.BeginInvoke(new Action(()=>App.Exercise(application)));
                 return application.Run();
             }
@@ -28,7 +31,9 @@ namespace Harbor {
             try{
                 string parent=Path.GetDirectoryName(ui.home);
                 Fs.Check(Path.GetFileName(parent).StartsWith("工坊 首次运行 ") && File.ReadAllText(Path.Combine(parent,@"首发 游戏\BepInEx\plugins\sptushonka\SPTushonka.Core.dll"))=="fixture","mock fixture required");
+                Console.WriteLine("Initializing fixture");
                 ui.Init();
+                Console.WriteLine("Opening editor");
                 Fs.Check(ui.e.Game==Path.Combine(parent,"首发 游戏") && !File.Exists(Path.Combine(ui.home,"SPT-Tuner.exe")),"wrong test path");
                 ui.w.ShowInTaskbar=false;ui.w.ShowActivated=false;
                 ui.B("Workshop").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -39,6 +44,7 @@ namespace Harbor {
                 Fs.Check(instance.SelectedUser==id,"expected mock profile missing");
                 var save=Path.Combine(ui.e.ProfileDir,id);
                 string before=Fs.Digest(save);
+                Console.WriteLine("Staging changes");
                 instance.StageFixture();
                 ui.B("ModMode").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Fs.Check(!ui.editing && ui.DraftCount==4,"draft, item cart or mail lost");
@@ -57,6 +63,7 @@ namespace Harbor {
                 result=0;
             }catch(Exception ex){Console.Error.WriteLine(ex);}
             finally{
+                Console.WriteLine("Closing fixture");
                 ui.preview=true;
                 app.Shutdown(result);
             }

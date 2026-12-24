@@ -136,7 +136,11 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     helper=tool/'TestHost.exe'
     assert not (tool/'SPT-Tuner.exe').exists()
     shutil.copyfile(base/'checks'/'IntegratedTests.exe',helper)
-    proc=subprocess.run([str(helper)],cwd=parent,capture_output=True,timeout=35)
+    try:
+        proc=subprocess.run([str(helper)],cwd=parent,capture_output=True,timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        print((exc.stdout or b'').decode('utf8','replace'),(exc.stderr or b'').decode('utf8','replace'))
+        raise
     print(proc.stdout.decode('utf8','replace').strip())
     if proc.returncode:
         print(proc.stderr.decode('utf8','replace'))

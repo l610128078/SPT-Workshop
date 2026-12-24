@@ -23,5 +23,5 @@ if($LASTEXITCODE){throw 'Build failed'}
 & $csc /target:winexe /out:应急停用.exe /win32manifest:src\app.manifest /win32icon:src\app.ico /r:System.Windows.Forms.dll @common src\Install.cs src\Emergency.cs
 if($LASTEXITCODE){throw 'Emergency build failed'}
 
-& $csc /target:exe /main:Harbor.SingleWindowTest /out:checks\IntegratedTests.exe /resource:src\Main.xaml,Main.xaml /resource:Tuner\src\Studio.xaml,Studio.xaml /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @refs @common src\Install.cs src\App.cs Tuner\src\Studio.cs src\Integrated.cs
+& $csc /target:exe /define:INTEGRATED /main:Harbor.SingleWindowTest /out:checks\IntegratedTests.exe /resource:src\Main.xaml,Main.xaml /resource:Tuner\src\Studio.xaml,Studio.xaml /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll @refs @common src\Install.cs src\App.cs Tuner\src\Studio.cs src\Integrated.cs
 if($LASTEXITCODE){throw 'Integrated test compilation failed'}

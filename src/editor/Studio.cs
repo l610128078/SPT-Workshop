@@ -84,7 +84,13 @@ namespace Harbor
     StackPanel Body {get{return F<StackPanel>("Body");}}
     void V(string n,bool yes){F<FrameworkElement>(n).Visibility=yes?Visibility.Visible:Visibility.Collapsed;}
     void Info(string message){L("Info").Text=message;V("Banner",!String.IsNullOrEmpty(message));}
-    void Fail(Exception ex){if(check)throw ex;MessageBox.Show(w,ex.Message,"SPT 自定义工坊",MessageBoxButton.OK,MessageBoxImage.Warning);}
+    void Fail(Exception ex){
+#if INTEGRATED
+            throw ex;
+#else
+            if(check)throw ex;MessageBox.Show(w,ex.Message,"SPT 自定义工坊",MessageBoxButton.OK,MessageBoxImage.Warning);
+#endif
+        }
     bool Ask(string msg){return MessageBox.Show(w,msg,"SPT 自定义工坊",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
     void Run(Action a){if(!busy)try{a();}catch(Exception ex){Fail(ex);}}
     void Wire(string n,Action a){B(n).Click+=(s,e)=>Run(a);}
