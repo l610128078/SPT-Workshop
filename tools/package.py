@@ -6,7 +6,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 folder = "SPT-Workshop-5.0.0-48982-Win64"
-output = root / "SPT-Workshop-v2.7.2-5.0.0-48982-Win64.zip"
+output = root / "SPT-Workshop-v2.8.0-5.0.0-48982-Win64.zip"
 release = ["7z.dll", "7-Zip-License.txt", "7z2606-src.tar.xz", "SPT-ModManager.exe", "应急停用.exe", "使用和还原说明.txt", "Tuner/src/studio.py", "LICENSE"]
 release.extend("Optional/user/mods/SPTWorkshop.Rules/"+n for n in ("SPTWorkshop.Rules.dll","settings.json"))
 release.extend("Tuner/runtime/" + name for name in (

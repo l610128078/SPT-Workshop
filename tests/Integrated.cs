@@ -51,6 +51,11 @@ namespace Harbor {
             var cards=list.Children.OfType<Border>().ToArray();
             var contents=cards.Select(b=>b.Child).ToArray();
             Fs.Check(y>0 && choices.Count==14,"scroll fixture failed");
+            var log=Path.Combine(e.Game,"BepInEx","LogOutput.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(log));
+            File.WriteAllText(log,"ordinary entry\nNo Assemblies found in path test");
+            Fs.Check(LogHints(log).Length==1&&Diagnostics().Contains("No Assemblies"),"diagnostic log");
+            File.Delete(log);
             var target=rows[5];
             choices[target].IsChecked=true;choices[rows[6]].IsChecked=true;
             await ApplyRows(new[]{target},true);

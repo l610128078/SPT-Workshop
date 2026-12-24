@@ -163,6 +163,7 @@ namespace Harbor
             Click("ModMode",()=>SwitchMode(false));
             Click("OpenGame",()=>Explore(e.Game));Click("ShowData",()=>Explore(home));
             Click("Dismiss",()=>Show("Notice",false));
+            Click("Diagnose",Diagnose);
             Click("Refresh",Reload);
             Click("SelectVisible",()=>SelectVisible(true));
             Click("ClearSelected",()=>SelectVisible(false));
@@ -211,6 +212,92 @@ namespace Harbor
             b.Background=Color(yes?"#223C34":"Transparent");
             b.Foreground=Color(yes?"#90E6C2":"#AFBDC1");
             b.FontWeight=yes?FontWeights.Bold:FontWeights.Normal;
+        }
+        static IEnumerable<string> SafeFiles(string root){
+            Fs.Guard(root);
+            if(File.Exists(root)){yield return root;yield break;}
+            if(!Directory.Exists(root))yield break;
+            foreach(var entry in Directory.EnumerateFileSystemEntries(root))
+                foreach(var child in SafeFiles(entry))yield return child;
+        }
+        static string[] LogHints(string file){
+            Fs.Guard(file);
+            using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                stream.Position=Math.Max(0,stream.Length-524288);
+                using(var reader=new StreamReader(stream)){
+                    var lines=reader.ReadToEnd().Split('\n');
+                    return lines.Where(line=>System.Text.RegularExpressions.Regex.IsMatch(line,
+                        @"error|exception|failed|no assemblies|not found|missing|incompatible|依赖|异常|失败|错误",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Reverse().Take(25).Select(line=>line.Substring(0,Math.Min(320,line.Length)).Trim()).ToArray();
+                }
+            }
+        }
+        string Diagnostics(){
+            e.Validate();
+            var managed=e.Scan();var all=managed.Concat(e.External(managed)).ToList();
+            var paths=new Dictionary<string,List<string>>(Fs.CI);
+            var libs=new HashSet<string>(Fs.CI);
+            var needs=new List<Tuple<string,string>>();
+            var report=new List<string>();
+            foreach(var r in all){
+                string label=r.P.Title+" · "+(r.Manual?"手动":r.State);
+                if(r.Problem!=null)report.Add(label+"   "+r.Problem);
+                if(r.Blocked)continue;
+                foreach(var u in r.P.Parts){
+                    string path=r.Manual||r.Active?e.Target(u):e.Stored(r.P,u);
+                    var files=SafeFiles(path).Take(15001).ToList();
+                    if(files.Count>15000)report.Add(label+"   文件过多，仅检查前 15001 个");
+                    foreach(var f in files){
+                        string dest=u.Relative+f.Substring(path.Length);
+                        if(!paths.ContainsKey(dest))paths[dest]=new List<string>();
+                        paths[dest].Add(label);
+                        if(f.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)){
+                            if(r.Active||r.Manual)libs.Add(Path.GetFileNameWithoutExtension(f));
+                            var v=FileVersionInfo.GetVersionInfo(f).FileVersion;
+                            if(!String.IsNullOrEmpty(v))report.Add(label+"   "+Path.GetFileName(f)+"   "+v);
+                        }
+                        if(!f.EndsWith(".deps.json",StringComparison.OrdinalIgnoreCase))continue;
+                        try{
+                            var doc=Fs.Read<Dictionary<string,object>>(f);
+                            var entries=(Dictionary<string,object>)doc["libraries"];
+                            foreach(var key in entries.Keys){
+                                string name=key.Split('/')[0];
+                                if(name.StartsWith("System.")||name.StartsWith("Microsoft.")||name.StartsWith("SPT."))continue;
+                                needs.Add(Tuple.Create(label,name));
+                            }
+                        }catch(Exception ex){report.Add(label+"   依赖清单不可读 "+ex.Message);}
+                    }
+                }
+            }
+            var output=new List<string>{"目标文件重叠（含已停用模组）"};
+            foreach(var pair in paths.Where(x=>x.Value.Count>1).Take(200)){
+                output.Add(pair.Key+"   "+String.Join(" / ",pair.Value));
+            }
+            if(output.Count==1)output.Add("未发现相同目标文件。");
+            output.Add("\r\n依赖提示 · 仅比对 .deps.json 与已启用 DLL 文件名，内置或共享程序集可能误报");
+            var missing=needs.Where(x=>!libs.Contains(x.Item2)).Distinct().Take(150).ToArray();
+            if(missing.Length==0)output.Add("未识别到待核对项。没有清单的模组需要另行核对。");
+            foreach(var pair in missing)output.Add(pair.Item1+"   请核对 "+pair.Item2);
+            output.Add("\r\n近期日志 · 最新文件末尾 512 KB，可能含历史报错");
+            foreach(var root in new[]{Path.Combine(e.Runtime,"user","logs"),Path.Combine(e.Runtime,"logs"),Path.Combine(e.Game,"BepInEx","LogOutput.log")}){
+                var latest=SafeFiles(root).Where(x=>x.EndsWith(".log",StringComparison.OrdinalIgnoreCase)||x.EndsWith(".txt",StringComparison.OrdinalIgnoreCase)).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                if(latest==null)continue;
+                output.Add(latest);
+                var hints=LogHints(latest);
+                output.AddRange(hints.Length==0?new[]{"没有匹配的错误行。"}:hints);
+            }
+            output.Add("\r\n本地文件版本与状态");
+            output.AddRange(report.Take(400));
+            return String.Join("\r\n",output);
+        }
+        async void Diagnose(){
+            Busy(true,"正在比对安装路径、依赖和本地日志");
+            string detail;
+            try{detail=await Task.Run(()=>Diagnostics());}
+            catch(Exception ex){Alert(Error(ex));return;}
+            finally{Busy(false);}
+            var box=new TextBox{Text=detail,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Color("#141D20"),Foreground=Color("#EAF1F1"),Padding=new Thickness(18),FontSize=14};
+            new Window{Owner=w,Title="模组诊断 · 只读",Width=Math.Min(w.ActualWidth,850),Height=Math.Min(w.ActualHeight,620),Content=box,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
         }
         void Reload()
         {

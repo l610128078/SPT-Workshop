@@ -1,5 +1,5 @@
 ﻿using System.Reflection;
-[assembly:AssemblyVersion("2.7.2.0")]
-[assembly:AssemblyFileVersion("2.7.2.0")]
-[assembly:AssemblyInformationalVersion("2.7.2")]
+[assembly:AssemblyVersion("2.8.0.0")]
+[assembly:AssemblyFileVersion("2.8.0.0")]
+[assembly:AssemblyInformationalVersion("2.8.0")]
 [assembly:AssemblyProduct("SPT Workshop  ·  SPT 5.0.0 / 48982")]
