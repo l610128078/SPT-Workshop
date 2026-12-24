@@ -1,0 +1,63 @@
+name: Build SPT Workshop v2.8.0
+on:
+  push:
+    branches: [publish/v2.8.0]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ab1502f852a50ccac6fa3720f3f31f4fa7496703
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: python tests/test_materials.py -v
+      - run: python tests/test_tasks.py -v
+      - run: python tests/test_progression.py -v
+      - run: python tests/test_reports.py -v
+      - run: python tests/test_services.py -v
+      - run: python tests/test_storage.py -v
+      - run: python tests/test_templates.py -v
+      - run: python tests/test_waves.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v2.8.0-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: l610128078/SPT-Workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=SPT-Workshop-v2.8.0-5.0.0-48982-Win64.zip
+          hash=$(sha256sum "dist/$file" | cut -c1-64)
+          cat >notes.md <<'END'
+          适用于 SPT 5.0.0 / 48982 · Windows 64 位。
+
+          模组库新增诊断。只读检查模组安装目标文件、DLL 版本、依赖清单和近期服务端及客户端日志。依赖结果仅供核对，不自动修改模组。
+
+          退出游戏、启动器、服务端和工坊，备份后合并程序目录，保留模组库和 Tuner/history、Tuner/state.json。Windows 模拟测试通过，尚未在真实游戏内验证。
+          END
+          echo "SHA-256 · $hash" >>notes.md
+          for i in {1..30}; do if gh release view v2.7.2 >/dev/null 2>&1; then break; fi; sleep 8; done
+          gh release view v2.7.2 >/dev/null
+          gh release create v2.8.0 "dist/$file" --target ab1502f852a50ccac6fa3720f3f31f4fa7496703 --title 'SPT 工坊 v2.8.0 · 模组诊断' --notes-file notes.md --latest
+          gh release download v2.8.0 -p "$file" -D verify
+          echo "$hash  verify/$file" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
