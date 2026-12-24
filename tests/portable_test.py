@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v1.6.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v1.7.0-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -148,6 +148,18 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
         raise AssertionError('integrated writes failed')
     assert disk()==before
     helper.unlink()
+    state=call('load')
+    request={'who':name,'fp':state['fp'],'values':{'p/characters.pmc.TarCoinBalance':'12345',
+             'p/characters.pmc.Inventory.currencyTotal.'+tid:'1200000'}}
+    view=call('preview',**request)
+    assert disk()==before and view['stacks']==2
+    call('apply',digest=view['digest'],**request)
+    pmc=json.loads(profile.read_bytes())['characters']['pmc']
+    assert pmc['TarCoinBalance']==12345 and 'currencyTotal' not in pmc['Inventory']
+    assert [x['upd']['StackObjectsCount'] for x in pmc['Inventory']['items'][1:]]==[1000000,200000]
+    call('undo',who=name,side=name,whole=False)
+    assert disk()==before
+    print('PASS currency preview, split, TC and exact undo')
     state=call('load')
     request={'who':name,'fp':state['fp'],'values':{'weather/acceleration':'2','p/characters.pmc.Info.Level':'3'},'cart':[{'id':tid,'qty':1800000,'fir':False}]}
     view=call('preview',**request);assert view['character'] and view['stacks']==2

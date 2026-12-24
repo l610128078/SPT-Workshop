@@ -270,7 +270,8 @@ TYPES=dict(Money='货币',KeyMechanical='钥匙',Keycard='门卡',Ammo='弹药',
     Stimulator='针剂',Drink='饮品',Food='食物',Electronics='电子产品',Battery='电池',BuildingMaterial='建材',HouseholdGoods='日用品',Jewelry='贵重品',
     Lubricant='润滑剂',Tool='工具',Info='情报',Other='杂物',BarterItem='交易物资',HeadSet='耳机',Hat='帽子',Mask='面罩',SimpleContainer='储物箱',
     MobContainer='便携容器',Flashlight='手电筒',Scope='瞄准镜',Magazine='弹匣',Silencer='消音器',ThrowWeap='投掷物')
-CURRENCY={'5449016a4bdc2d6f028b456f','5696686a4bdc2da3298b456a','569668774bdc2da2298b4568'}
+CURRENCY={'5449016a4bdc2d6f028b456f':'卢布','5696686a4bdc2da3298b456a':'美元',
+          '569668774bdc2da2298b4568':'欧元','5d235b4d86f7742e017bc88a':'GP 币'}
 TYPES.update(AmmoBox='盒装弹药',Armor='防弹衣',PlateCarrier='防弹胸挂',Helmet='头盔',Plates='插板',ChestRig='胸挂',Backpack='背包',
     AssaultCarbine='卡宾枪',AssaultRifle='突击步枪',Pistol='手枪',Smg='冲锋枪',Shotgun='霰弹枪',MarksmanRifle='精确射手步枪',
     SniperRifle='狙击步枪',SAW='机枪',LMG='机枪',RevolverPistol='左轮手枪',RevolverShotgun='霰弹枪',RocketLauncher='发射器',
@@ -713,7 +714,7 @@ class Studio:
         grids=items.get(storeitem.get('_tpl'),{}).get('_props',{}).get('Grids',[])
         self.grid=next((g['_props']for g in grids if g.get('_name')=='hideout'),{})
         self.width=self.grid.get('cellsH',0);self.height=self.grid.get('cellsV',0)
-        self.stock=[];self.money=defaultdict(int)
+        self.stock=[]
         byparent=defaultdict(list)
         for x in ls:byparent[x.get('parentId')].append(x)
         def extra(uid,seen):
@@ -741,7 +742,6 @@ class Studio:
             count=upd.get('StackObjectsCount',1)
             title=self.names.get(tid,tid);pos=f'第 {y+1} 行 · 第 {xpos+1} 列'
             self.stock.append((tid,i,title,pos,count))
-            if tid in CURRENCY:self.money[title]+=count
             group='货币堆叠' if tid in CURRENCY else '仓库物品'
             def additem(k,label,lo=0,hi=1,typ='int',default=None):
                 path=('Inventory','items',i,'upd')+tuple(k.split('.'))
@@ -755,8 +755,61 @@ class Studio:
             if 'Key'in upd:additem('Key.NumberOfUsages','已用次数',0,prop.get('MaximumNumberOfUsage',0))
             if tid not in CURRENCY:additem('SpawnedInSession','战局内发现',typ='bool',default=bool(upd.get('SpawnedInSession')))
         self.room=max(0,self.height-self.start)*self.width
-        self.stash='  ·  '.join(k+' '+format(v,',')for k,v in self.money.items())+f'    /    底部可用 {self.room} 格'
+        self.stash=f'货币可直接输入目标总额，含仓库内的容器，不含随身装备    ·    底部可用 {self.room} 格'
         self.index_stock(byparent)
+        self.currency_fields()
+
+    def currency_fields(self):
+        self.piles=defaultdict(list)
+        indices={item['_id']:i for i,item in enumerate(self.inv['items'])}
+        for row in self.stockRows:
+            if row['id'] in CURRENCY:self.piles[row['id']].append((indices[row['uid']],row))
+        for tid,name in CURRENCY.items():
+            if tid not in self.goods or not self.width or not self.height:continue
+            limit=self.goods[tid]['StackMaxSize']
+            piles=self.piles[tid]
+            if any(row['children'] or type(row['qty'])!=int or not 1<=row['qty']<=limit for _,row in piles):
+                self.notices.append(name+'堆叠异常，已停用总额编辑。')
+                continue
+            total=sum(row['qty'] for _,row in piles)
+            key=self.add('仓库管理','货币余额',name,'p',('Inventory','currencyTotal',tid),0,2147483647,
+                         note=f'每堆上限 {limit:,}',virtual=total)
+            if key:self.fields[key].update(source='Inventory.items · '+tid,tpl=tid,icon=self.icons.get(tid,''))
+        # SPT 5.0 treats a missing or null PMC balance as zero.
+        tc=self.pmc.get('TarCoinBalance')
+        if tc is None or (type(tc)==int and 0<=tc<=2147483647):
+            self.add('仓库管理','货币余额','TarCoin (TC)','p','TarCoinBalance',0,2147483647,
+                     note='当前 PMC 的商店余额',virtual=tc or 0)
+        else:self.notices.append('TarCoinBalance 格式异常，已停用 TC 编辑。')
+
+    def plan_currency(self,balances,ops):
+        dropped=DropRows()
+        extra=[]
+        for tid,target in balances.items():
+            limit=self.goods[tid]['StackMaxSize']
+            piles=self.piles[tid]
+            delta=target-sum(row['qty'] for _,row in piles)
+            def found(pair):
+                return bool((self.inv['items'][pair[0]].get('upd') or {}).get('SpawnedInSession'))
+            for i,row in sorted(piles,key=found):
+                if not delta:break
+                old=row['qty']
+                if delta>0 and found((i,row)):continue
+                minimum=0 if row['uid'] in self.removable else 1
+                new=max(minimum,min(limit,old+delta))
+                if new==old:continue
+                delta-=new-old
+                if not new:dropped.add(i)
+                elif self.inv['items'][i].get('upd') is None:ops[BAG+(i,'upd')]={'StackObjectsCount':new}
+                else:ops[BAG+(i,'upd','StackObjectsCount')]=new
+            req(delta>=0,CURRENCY[tid]+'有被收藏或引用的钱堆，无法减至该金额。')
+            req(delta<=limit*400,'单次最多新增 400 堆，请减少目标金额。')
+            while delta:
+                amount=min(delta,limit*300,2000000000)
+                extra.append(dict(id=tid,qty=amount))
+                delta-=amount
+        return dropped,extra
+
     def basic_assembly(self,tid):
         parts=[dict(_id='base',_tpl=tid)]
         occupied={tid}
@@ -832,7 +885,7 @@ class Studio:
         rows=DropRows(i for i,x in enumerate(self.inv['items']) if x['_id']in dropped)
         req(not any(self.stacks.get(k) in rows for k in parsed),'同一件物品已修改数值，请先撤下删除或重置修改。')
         return rows
-    def grant(self,cart,mailbox=None,ids=None):
+    def grant(self,cart,mailbox=None,ids=None,balances=False):
         if not cart:return []
         req(self.profile and self.goods and isinstance(cart,list),'找不到可用角色或物品。')
         mail=mailbox is not None
@@ -849,7 +902,8 @@ class Studio:
                 req(roots<=(80 if mail else 400),'单封邮件最多 80 堆附件。' if mail else '单次最多加入 400 个物品堆。')
                 w,h=self.sizes[tid];chosen=None
                 if not mail:
-                    for y in range(self.height-h,self.start-1,-1):
+                    rows=range(self.start,self.height-h+1) if balances else range(self.height-h,self.start-1,-1)
+                    for y in rows:
                         for x in range(self.width-w+1):
                             cells={(x+dx,y+dy) for dx in range(w)for dy in range(h)}
                             if slots.isdisjoint(cells):chosen=(x,y);slots|=cells;break
@@ -919,6 +973,8 @@ class Studio:
         for k,x in values.items():
             req(k in self.fields,'不适配的设置，请重读当前版本。')
             v=self.fields[k];typ=v['kind'];f,path=self.links[k]
+            if v['group']=='货币余额':
+                req(re.fullmatch(r'[0-9]{1,10}',str(x)),v['title']+' 需要非负整数。')
             if typ=='bool':
                 req(x in ('开启','关闭'),'开关值无效。');val=x=='开启'
             elif typ=='enum':
@@ -936,7 +992,7 @@ class Studio:
             if not left or not right or (left not in parsed and right not in parsed):continue
             def final(k):return float(parsed.get(k,self.fields[k]['value']))
             req(final(left)<=final(right),self.fields[left]['group']+' · '+self.fields[left]['title']+' 不能高于上限。')
-        targets={}
+        targets={};balances={}
         for k,val in parsed.items():
             v=self.fields[k];f,path=self.links[k]
             if display(val)==v['value']:continue
@@ -947,7 +1003,9 @@ class Studio:
             if path[-1] in ('overrideCraftTimeSeconds','overrideBuildTimeSeconds'):req(val!=0,'建造与制作时间请使用 -1 或正整数。')
             label=v['group']+' / '+v['title']
             if k in self.stacks:label+='  '+v['note']
-            if k in self.stacks and not self.inv['items'][self.stacks[k]].get('upd'):
+            if path[2:4]==('Inventory','currencyTotal'):
+                balances[path[-1]]=val
+            elif k in self.stacks and not self.inv['items'][self.stacks[k]].get('upd'):
                 edits[f].setdefault(path[:6],{})[path[6]]=val
             else:edits[f][path]=val
             self.titles[self.who if f==self.profile else 'rules'].append(v['title'])
@@ -957,13 +1015,19 @@ class Studio:
         if targets:
             req(not cart and not remove,'请将藏身处等级与仓库物品增删分开应用。')
             dropped=self.plan_facilities(targets,edits[self.profile],changes,ids)
+        if balances:
+            req(not targets and not remove and not cart,'货币总额请与藏身处等级、仓库新增或移除分开应用。')
+            req(not any(k in self.stacks and self.fields[k]['tpl'] in balances for k in parsed),
+                '同一币种请只修改总额或单堆数量。')
+            dropped,extra=self.plan_currency(balances,edits[self.profile])
+            additions=self.grant(extra,ids=ids,balances=True)
+        else:additions=self.grant(cart,ids=ids)
         if dropped:edits.setdefault(self.profile,{})
-        additions=self.grant(cart,ids=ids)
         mailed=self.mail_plan(mail,edits[self.profile],changes,ids) if mail else 0
         if additions:
             for i,item in enumerate(additions,len(self.inv['items'])):
                 edits[self.profile][('characters','pmc','Inventory','items',i)]=item
-            for line in cart:
+            for line in cart or []:
                 changes.append(dict(name='新增 · '+self.names[line['id']],old='仓库底部',new='× '+str(line['qty'])+('  战局内发现' if line.get('fir') and self.kinds[line['id']]!='Money' else ''),file='角色存档'))
         req(bool(changes),'没有实际变化。')
         plans={}
@@ -984,7 +1048,7 @@ class Studio:
             plans[f]=dict(a=sha(raw),b=sha(out),steps=steps,undo=False)
         return plans,dict(changes=changes,count=len(plans),stacks=sum(x['parentId']==self.inv['stash'] for x in additions),mailed=mailed,removed=len(dropped or ()),character=self.profile in plans)
     def result(self):
-        return dict(users=self.users,who=self.who,fp=self.fp,fields=list(self.fields.values()),catalog=getattr(self,'catalog',[]),
+        return dict(users=self.users,who=self.who,fp=self.fp,fields=sorted(self.fields.values(),key=lambda v:v['group']!='货币余额'),catalog=getattr(self,'catalog',[]),
             stock=self.stockRows,stash=self.stash,presets=self.presets)
 
 
