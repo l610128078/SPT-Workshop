@@ -151,6 +151,7 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("战局统计");
             Page("通行证与声望");
             Fs.Check(d.passCost==7 && Filtered().Count==3,"season information missing");
             Page("玩家 Scav");

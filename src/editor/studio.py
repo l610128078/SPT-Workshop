@@ -1813,6 +1813,42 @@ def verify_root():
             stat=path.stat()
             actual=f'{stat.st_dev & 0xffffffff:08X}{stat.st_ino & 0xffffffffffffffff:016X}'
             req(key[i*24:i*24+24]==actual,'游戏文件夹已被替换，请重新定位。')
+def raid_report(rt,who):
+    if not who:return dict(raidInfo='请先选择角色。',raids=[])
+    req(profile(who),'角色标识无效')
+    path=rt/'user/raid-reports'/who
+    guard(path)
+    if not path.exists():
+        return dict(raidInfo='暂无同步战报。可在智能概览查看存档累计数据。',raids=[])
+    req(path.stat().st_size<=16777216,'战报文件超过 16 MB。')
+    def lower(row):
+        return {k.lower():v for k,v in row.items()} if isinstance(row,dict) else {}
+    doc=lower(js(read(path)))
+    rows=doc.get('reports')
+    req(isinstance(rows,list) and doc.get('schemaversion',2) in (1,2),'无法识别战报格式。')
+    seen=set();raids=[]
+    def amount(n):
+        return type(n) in (int,float) and 0<=n<=10**16
+    for row in map(lower,rows):
+        rid=row.get('reportid')
+        if row.get('profileid')!=who[:-5] or not isinstance(rid,str) or not rid or rid in seen:continue
+        end=row.get('endedat')
+        if not amount(end) or end>=32503680000:continue
+        side='Scav' if str(row.get('side')).lower() in ('scav','savage') else 'PMC'
+        loc=str(row.get('location') or '未知')[:60]
+        status=str(row.get('exitstatus') or '—').upper()[:30]
+        def val(k):
+            v=row.get(k)
+            return f'{v:,.0f}' if amount(v) else '—'
+        a,b=row.get('broughtvalue'),row.get('lostvalue')
+        net=a-b if amount(a) and amount(b) else None
+        seen.add(rid)
+        raids.append(dict(side=side,end=end,net=net,
+            title=f"{time.strftime('%Y-%m-%d %H:%M',time.localtime(end))}    {side}    {MAPS.get(loc.lower(),loc)}    {status}    {str(row.get('exitname') or '')[:50]}",
+            detail=f"击杀 {val('kills')}  爆头 {val('headshots')}  经验 {val('experience')}    带回 {val('broughtvalue')}  损失 {val('lostvalue')}  差额 "+('—' if net is None else f'{net:+,.0f} ₽')))
+    raids.sort(key=lambda r:r['end'],reverse=True)
+    return dict(raids=raids[:500],raidInfo=f'最近 {min(len(raids),500)} 局    跳过重复或无效记录 {len(rows)-len(raids)} 条')
+
 def dispatch(o):
     global ROOT
     binding=js(read(HOME.parent/'game.json'))
@@ -1834,6 +1870,10 @@ def dispatch(o):
         hist.undo(side,o['whole']);return {}
     if cmd=='load' and hist.pending.exists():return {'pending':True}
     req(not hist.pending.exists(),'存在中断操作，请先回退。')
+    if cmd=='reports':
+        result=raid_report(ROOT,who)
+        result['raidKey']=sha(enc(result).encode())
+        return result
     s=Studio(ROOT,who)
     if cmd=='load':
         if TC_KEY in s.fields:
