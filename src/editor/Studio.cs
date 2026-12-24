@@ -187,11 +187,15 @@ namespace Harbor
         raidTimer.Interval=TimeSpan.FromSeconds(10);raidTimer.Tick+=(s,e)=>ReadRaids();
         view.IsVisibleChanged+=(s,e)=>{raidTimer.Stop();if(view.IsVisible&&page=="战局统计"){raidTimer.Start();ReadRaids();}};
         host.Children.Add(view);
-        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","波次与首领","空间扩展","物品模板","战局统计","历史与还原"};
-        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE7C8","\uE740","\uE8A5","\uE9F9","\uE81C"};
+        if(!check&&File.Exists(appearanceFile)){
+            try{SetLook(Fs.Read<Appearance>(appearanceFile),false);}
+            catch(Exception ex){engine.Log("未加载自定义外观 "+ex.Message);}
+        }
+        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","波次与首领","空间扩展","物品模板","战局统计","个性化","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE7C8","\uE740","\uE8A5","\uE9F9","\uE790","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==4||i==14||i==26)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==4||i==14||i==27)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -251,7 +255,7 @@ namespace Harbor
         raidTimer.Stop();
         if(n=="战局统计"&&view.IsVisible){raidTimer.Start();ReadRaids();}
         L("Heading").Text=n;
-        bool items=n=="物品模板"||n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
+        bool items=n=="物品模板"||n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="个性化"||n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
         B("Only").Content=n=="智能仓库"?"只看缺料":"仅看改动";
         B("Batch").Content=n=="藏身处设施"?"一键满级":"批量设置";
@@ -299,7 +303,175 @@ namespace Harbor
         total=rows.Count;if(current*pageSize>=total)current=0;
         Head("筛选结果 "+total+" 局    已估价 "+priced.Count+" 局    带回减损失 "+(priced.Count==0?"—":priced.Sum(r=>r.net.Value).ToString("N0")+" ₽"));
         AddHelp("每 10 秒只读更新。需自行安装并启用 5.0战局统计同步，战局结束后读取 user/raid-reports。估价可能缺少部分物品，不含后续保险、治疗或交易。");
+        var recent=rows.Take(30).Reverse().ToArray();
+        if(recent.Length>1){
+            var graph=new UniformGrid{Rows=1,Height=84};
+            decimal peak=Math.Max(1m,recent.Max(x=>Math.Abs(x.net??0m)));
+            foreach(var point in recent){
+                decimal value=point.net??0m;
+                var bar=new Grid{ToolTip=point.title+"\n"+point.detail,Background=Brushes.Transparent};
+                double height=point.net.HasValue?Math.Max(2.0,41*(double)(Math.Abs(value)/peak)):2;
+                bar.Children.Add(new Border{Height=height,VerticalAlignment=VerticalAlignment.Top,
+                    Margin=new Thickness(1,value>0?42-height:value<0?42:41,1,0),
+                    Background=Col(!point.net.HasValue?"#515B61":value>0?"#59C6A4":value<0?"#E98876":white)});
+                graph.Children.Add(bar);
+            }
+            Body.Children.Add(Card(graph));
+            AddHelp("最近 "+recent.Length+" 局，左旧右新。绿色为收益，红色为亏损，灰色为缺价。悬停查看明细。");
+        }
         foreach(var row in rows.Skip(current*pageSize).Take(pageSize))Body.Children.Add(Card(Label(row.title,row.detail)));
+    }
+    public class Appearance{
+        public string image="",font="Microsoft YaHei UI";
+        public int dim=70,zoom=100;
+    }
+    Appearance look=new Appearance();
+    static readonly string appearanceFile=Path.Combine(baseDir,"appearance.json");
+    void SetLook(Appearance next,bool save){
+        Fs.Check(next!=null&&next.dim>=30&&next.dim<=100&&next.zoom>=85&&next.zoom<=115,"界面参数超出范围。");
+        var font=Fonts.SystemFontFamilies.FirstOrDefault(f=>f.Source==next.font)??new FontFamily("Microsoft YaHei UI");
+        ImageBrush brush=null;
+        if(!String.IsNullOrEmpty(next.image)){
+            Fs.Check(Path.IsPathRooted(next.image)&&!next.image.StartsWith(@"\\")&&new[]{".png",".jpg",".jpeg"}.Contains(Path.GetExtension(next.image),StringComparer.OrdinalIgnoreCase),"请选择本机 PNG 或 JPEG 图片。");
+            Fs.Guard(next.image);
+            Fs.Check(new FileInfo(next.image).Length<=24*1024*1024,"背景图片不能超过 24 MB。");
+            var bitmap=new BitmapImage();
+            using(var file=File.OpenRead(next.image)){
+                bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=file;
+                bitmap.DecodePixelWidth=1920;bitmap.EndInit();bitmap.Freeze();
+            }
+            brush=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill,Opacity=1-next.dim/100.0};
+        }
+        if(save){Fs.Check(!check,"检查模式不可保存。");Fs.AtomicRecord(appearanceFile,next);}
+        F<Grid>("Surface").Background=brush;
+        view.FontFamily=font;
+        view.LayoutTransform=new ScaleTransform(next.zoom/100.0,next.zoom/100.0);
+        look=next;
+    }
+    Slider Percent(StackPanel panel,string title,int min,int max,int value){
+        var row=new DockPanel{Margin=new Thickness(0,9,0,9)};
+        var slider=new Slider{Minimum=min,Maximum=max,TickFrequency=1,IsSnapToTickEnabled=true,Value=value};
+        var label=Txt(title+"    "+value+" %");label.Width=155;
+        slider.ValueChanged+=(s,e)=>label.Text=title+"    "+(int)slider.Value+" %";
+        row.Children.Add(label);row.Children.Add(slider);panel.Children.Add(row);return slider;
+    }
+    void Personalize(){
+        L("Intro").Text="外观仅作用于存档编辑区，独立保存，不影响修改草稿。";
+        Head("编辑区外观");
+        string image=look.image;
+        var panel=new StackPanel();var row=new DockPanel();
+        var name=Txt(String.IsNullOrEmpty(image)?"默认背景":Path.GetFileName(image));
+        Right(row,Btn("清除",()=>{image="";name.Text="默认背景";}));
+        Right(row,Btn("选择背景",()=>{
+            var pick=new OpenFileDialog{Filter="本地背景|*.png;*.jpg;*.jpeg"};
+            if(pick.ShowDialog(w)==true){image=pick.FileName;name.Text=Path.GetFileName(image);}
+        }));
+        row.Children.Add(name);panel.Children.Add(row);
+        var dim=Percent(panel,"背景暗化",30,100,look.dim);
+        var zoom=Percent(panel,"界面缩放",85,115,look.zoom);
+        var fonts=new ComboBox{Width=245,ItemsSource=Fonts.SystemFontFamilies.Select(f=>f.Source).Distinct().OrderBy(x=>x).ToArray(),SelectedItem=look.font};
+        var controls=new DockPanel();
+        Right(controls,Btn("保存外观",()=>{
+            SetLook(new Appearance{image=image,dim=(int)dim.Value,zoom=(int)zoom.Value,font=fonts.SelectedItem as string??look.font},true);
+            Info("已保存外观。背景引用原图片路径，请保留原文件。");
+        }));
+        Right(controls,Btn("恢复默认",()=>{SetLook(new Appearance(),true);Render();}));
+        controls.Children.Add(fonts);panel.Children.Add(controls);Body.Children.Add(Card(panel));
+        Head("游戏主菜单音乐");
+        AddHelp("需自行安装 5.0自定义主菜单音乐。退出游戏、启动器及服务端后可调整曲目顺序、音量和循环。恢复旧版时，请先移出当前 music- 曲目，再将备份目录内的文件复制回插件目录。");
+        Body.Children.Add(Btn("管理本地歌单",MusicDialog));
+    }
+    static bool AudioFile(string file){
+        return new[]{".wav",".ogg",".mp3"}.Contains(Path.GetExtension(file),StringComparer.OrdinalIgnoreCase);
+    }
+    static string[] MusicFiles(string dir){
+        Fs.Guard(dir);
+        return Directory.GetFiles(dir,"music-*.*").Where(AudioFile).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    static string MusicVersion(string dir){
+        return String.Join("|",MusicFiles(dir).Concat(new[]{Path.Combine(dir,"settings.txt")}).Select(path=>{
+            Fs.Guard(path);var f=new FileInfo(path);
+            return path+(f.Exists?":"+f.Length+":"+f.LastWriteTimeUtc.Ticks:"");
+        }));
+    }
+    static string SaveMusic(string dir,string backups,string version,string[] tracks,int volume,bool loop,Action ready){
+        Fs.Check(volume>=0&&volume<=100&&tracks.Length<=999,"最多 999 首，音量为 0 到 100。");
+        ready();
+        Fs.Check(version==MusicVersion(dir),"音乐目录有变化，请重新打开列表。");
+        string backup=Path.Combine(backups,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Fs.Id().Substring(0,8));
+        string stage=backup+".new";
+        Fs.Guard(backup);Fs.Guard(stage);Directory.CreateDirectory(stage);
+        var moved=new List<string>();var added=new List<string>();
+        try{
+            for(int i=0;i<tracks.Length;i++){
+                string src=tracks[i];Fs.Guard(src);
+                Fs.Check(AudioFile(src)&&new FileInfo(src).Length>0,"无效音乐文件 "+src);
+                string name=System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(src),"^music-[0-9]{3}-?","",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                string dst=Path.Combine(stage,"music-"+(i+1).ToString("000")+"-"+name);
+                File.Copy(src,dst);File.SetAttributes(dst,FileAttributes.Normal);
+                Fs.Check(Fs.Digest(dst)==Fs.Digest(src),"音乐复制校验失败。");
+            }
+            string settings=Path.Combine(dir,"settings.txt");
+            File.WriteAllLines(Path.Combine(stage,"settings.txt"),new[]{(volume/100.0).ToString(System.Globalization.CultureInfo.InvariantCulture),loop?"true":"false"},new UTF8Encoding(false));
+            ready();
+            Fs.Check(version==MusicVersion(dir),"音乐目录有变化，请重试。");
+            Directory.CreateDirectory(backup);
+            foreach(string file in MusicFiles(dir).Concat(new[]{settings}).Where(File.Exists)){
+                File.Move(file,Path.Combine(backup,Path.GetFileName(file)));moved.Add(file);
+            }
+            foreach(string file in Directory.GetFiles(stage)){
+                string target=Path.Combine(dir,Path.GetFileName(file));
+                File.Move(file,target);added.Add(target);
+            }
+            return backup;
+        }catch{
+            foreach(string file in added)File.Move(file,Path.Combine(stage,Path.GetFileName(file)));
+            foreach(string file in moved)File.Move(Path.Combine(backup,Path.GetFileName(file)),file);
+            throw;
+        }finally{
+            try{Fs.Tree(stage);Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    void MusicDialog(){
+        Fs.Check(!check,"检查模式不可修改音乐。");
+        string dir=Path.Combine(engine.Game,@"BepInEx\plugins\5.0自定义主菜单音乐");
+        string dll=Path.Combine(dir,"5.0自定义主菜单音乐.dll");
+        Action ready=()=>{engine.Ready();Fs.Guard(dll);Fs.Check(File.Exists(dll),"请先安装并启用 5.0自定义主菜单音乐 插件。");};
+        ready();
+        var version=MusicVersion(dir);var tracks=MusicFiles(dir).ToList();
+        string settings=Path.Combine(dir,"settings.txt");
+        var lines=File.Exists(settings)?File.ReadAllLines(settings):new string[0];
+        double level=0.65;
+        if(lines.Length>0)Fs.Check(Double.TryParse(lines[0],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out level)&&level>=0&&level<=1,"settings.txt 音量格式无效。");
+        var body=new StackPanel();var dialog=Popup("主菜单音乐",body,660);
+        var list=new ListBox{Height=220,Background=Col("#192225"),Foreground=Col(white)};
+        var loop=new CheckBox{Content="循环歌单",Foreground=Col(white),IsChecked=lines.Length<2||!String.Equals(lines[1].Trim(),"false",StringComparison.OrdinalIgnoreCase)};
+        body.Children.Add(Txt("仅选择你有权使用的本地音乐。移除曲目只影响插件目录中的副本。"));
+        body.Children.Add(list);
+        Action<int> update=i=>{list.ItemsSource=tracks.Select((f,j)=>(j+1)+"    "+Path.GetFileName(f)).ToArray();list.SelectedIndex=Math.Min(i,tracks.Count-1);if(list.SelectedIndex>=0)list.ScrollIntoView(list.SelectedItem);};
+        update(0);
+        Action<int> move=delta=>{int i=list.SelectedIndex,j=i+delta;if(i<0||j<0||j>=tracks.Count)return;var path=tracks[i];tracks.RemoveAt(i);tracks.Insert(j,path);update(j);};
+        var buttons=new WrapPanel{Margin=new Thickness(0,8,0,8)};
+        buttons.Children.Add(Btn("添加音乐",()=>{
+            var pick=new OpenFileDialog{Filter="音乐|*.mp3;*.wav;*.ogg",Multiselect=true};
+            if(pick.ShowDialog(dialog)==true){tracks.AddRange(pick.FileNames);update(tracks.Count-1);}
+        }));
+        buttons.Children.Add(Btn("上移",()=>move(-1)));buttons.Children.Add(Btn("下移",()=>move(1)));
+        buttons.Children.Add(Btn("移除",()=>{int i=list.SelectedIndex;if(i>=0){tracks.RemoveAt(i);update(i);}}));
+        buttons.Children.Add(Btn("清空歌单",()=>{tracks.Clear();update(-1);}));
+        body.Children.Add(buttons);body.Children.Add(loop);
+        var volume=Percent(body,"音量",0,100,(int)Math.Round(level*100));
+        body.Children.Add(Btn("备份并保存",()=>{
+            if(MessageBox.Show(dialog,"将重排插件目录中的 music- 曲目并覆盖 settings.txt。旧文件将移至 Tuner\\MusicBackups。"+(tracks.Count==0?"列表为空，将移出全部曲目。":"")+"继续吗？","主菜单音乐",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)dialog.DialogResult=true;
+        }));
+        if(dialog.ShowDialog()==true)WriteMusic(dir,version,tracks.ToArray(),(int)volume.Value,loop.IsChecked==true,ready);
+    }
+    async void WriteMusic(string dir,string version,string[] tracks,int volume,bool loop,Action ready){
+        Wait(true,"正在校验曲目并备份原文件");
+        try{
+            string backup=await Task.Run(()=>SaveMusic(dir,Path.Combine(baseDir,"MusicBackups"),version,tracks,volume,loop,ready));
+            Info("音乐设置已保存，重启游戏生效。原文件位于 "+backup);
+        }catch(Exception ex){Fail(ex);}finally{Wait(false);}
     }
     void Render(){
         if(d==null)return;
@@ -308,6 +480,7 @@ namespace Harbor
         V("Placeholder",Search.Text.Length==0);F<ScrollViewer>("Scroll").ScrollToTop();
         B("Only").Foreground=Col(only?mint:secondary);
         if(page=="快捷方案")Presets();
+        else if(page=="个性化")Personalize();
         else if(page=="战局统计")RaidList();
         else if(page=="物品模板")TemplateList();
         else if(page=="任务管理")QuestList();
@@ -710,7 +883,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.6.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.7.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

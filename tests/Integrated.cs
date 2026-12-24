@@ -151,7 +151,28 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("个性化");
+            SetLook(new Appearance{zoom=105},false);
+            Fs.Check(view.LayoutTransform.Value.M11==1.05,"zoom");
+            SetLook(new Appearance(),false);
+            string root=Path.Combine(Path.GetTempPath(),Fs.Id());
+            string dir=Path.Combine(root,"playlist");
+            Directory.CreateDirectory(dir);
+            try{
+                string first=Path.Combine(dir,"music-001-a.wav"),second=Path.Combine(root,"b.ogg");
+                File.WriteAllText(first,"fixture1");File.WriteAllText(second,"fixture2");
+                string stamp=MusicVersion(dir);
+                string copy=SaveMusic(dir,root,stamp,new[]{second,first},42,false,()=>{});
+                Fs.Check(File.Exists(Path.Combine(copy,"music-001-a.wav"))&&File.ReadAllText(MusicFiles(dir)[0])=="fixture2"&&File.ReadAllText(second)=="fixture2","music order");
+                Fs.Check(File.ReadAllLines(Path.Combine(dir,"settings.txt")).SequenceEqual(new[]{"0.42","false"}),"music settings");
+                bool refused=false;
+                try{SaveMusic(dir,root,stamp,new string[0],0,true,()=>{});}catch(Exception){refused=true;}
+                Fs.Check(refused&&MusicFiles(dir).Length==2,"stale playlist");
+            }finally{Directory.Delete(root,true);}
+            d.raids=new[]{new RaidEntry{net=1,title="PMC"},new RaidEntry{net=-2,title="Scav"},new RaidEntry{title="PMC"}};
             Page("战局统计");
+            Fs.Check(total==3,"raid chart");
+            d.raids=null;
             Page("通行证与声望");
             Fs.Check(d.passCost==7 && Filtered().Count==3,"season information missing");
             Page("玩家 Scav");
