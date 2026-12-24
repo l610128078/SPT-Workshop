@@ -1,0 +1,61 @@
+name: Build SPT Workshop v2.7.1
+on:
+  push:
+    branches: [publish/v2.7.1]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b473080df73b786c428e47e09994664e0201e82d
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: python tests/test_materials.py -v
+      - run: python tests/test_tasks.py -v
+      - run: python tests/test_progression.py -v
+      - run: python tests/test_reports.py -v
+      - run: python tests/test_services.py -v
+      - run: python tests/test_storage.py -v
+      - run: python tests/test_templates.py -v
+      - run: python tests/test_waves.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v2.7.1-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: l610128078/SPT-Workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=SPT-Workshop-v2.7.1-5.0.0-48982-Win64.zip
+          hash=$(sha256sum "dist/$file" | cut -c1-64)
+          cat >notes.md <<'END'
+          适用于 SPT 5.0.0 / 48982 · Windows 64 位。
+
+          仓库按启用的扩展配置计算空间和堆叠。通过工坊撤销规则时检查各角色 PMC 和 Scav 背包及仓库。手动移除或停用扩展前仍需清空扩展区域并拆分超限堆叠。
+
+          退出游戏、启动器、服务端和工坊，备份后合并程序目录，保留模组库和 Tuner/history、Tuner/state.json。Windows 模拟测试通过，尚未在真实游戏内验证。
+          END
+          echo "SHA-256 · $hash" >>notes.md
+          gh release create v2.7.1 "dist/$file" --target b473080df73b786c428e47e09994664e0201e82d --title 'SPT 工坊 v2.7.1 · 扩容与堆叠还原保护' --notes-file notes.md --latest
+          gh release download v2.7.1 -p "$file" -D verify
+          echo "$hash  verify/$file" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
