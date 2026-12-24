@@ -1,0 +1,36 @@
+name: Publish Workshop v1.4.0
+on:
+  push:
+    branches: [publish/v1.4.0]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 637cbb2a4e1607ea7afcff76ad1935a9b49ca0e4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_hideout.py
+      - run: ./build.ps1
+      - name: Publish Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Get-Item dist/SPT-Workshop-v1.4.0-5.0.0-48982-Win64.zip
+          $hash = (Get-FileHash $zip).Hash
+          $notes = @"
+          适用于 SPT 5.0.0 / EFT 48982，Windows 10/11 x64，.NET Framework 4.8。
+          
+          新增「修改器 → 藏身处设施」，支持批量跳过剩余工期、免材料建造下一级、预览与撤销。免材料模式会跳过前置条件，请按正常顺序升级。每次升一级，应用后回游戏确认。
+          
+          下载 Win64.zip 并完整解压，运行 SPT-ModManager.exe。已通过模拟测试，尚未在游戏内验证。修改前请备份存档并关闭游戏、启动器及服务端。
+          
+          SHA-256: $hash
+          "@
+          gh release create v1.4.0 $zip.FullName --repo l610128078/SPT-Workshop --target 637cbb2a4e1607ea7afcff76ad1935a9b49ca0e4 --title "SPT 工坊 v1.4.0 · 藏身处设施升级" --notes $notes
