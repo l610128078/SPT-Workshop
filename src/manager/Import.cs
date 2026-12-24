@@ -224,7 +224,9 @@ namespace Harbor
             Ready();
             string path=Path.GetFullPath(source).TrimEnd('\\');
             Fs.Guard(path);
+            bool bundled=adoption==null&&manualSide==null&&Directory.Exists(path)&&Fs.CI.Equals(path,Path.Combine(Home,"Optional"));
             foreach(string excluded in new[]{Home,Game}){
+                if(bundled&&excluded==Home)continue;
                 Fs.Check(!(path+"\\").StartsWith(excluded+"\\",StringComparison.OrdinalIgnoreCase)
                     && !(excluded+"\\").StartsWith(path+"\\",StringComparison.OrdinalIgnoreCase),
                     "请从游戏和管理器之外的下载目录导入，不能把安装目录本身作为模组。");
@@ -232,6 +234,11 @@ namespace Harbor
             var files=new List<InputFile>();
             if(Directory.Exists(path)){
                 ReadFolder(path,path,files);string title=Path.GetFileName(path);
+                if(bundled){
+                    var expected=new HashSet<string>(Fs.CI){@"user\mods\SPTWorkshop.Rules\SPTWorkshop.Rules.dll",@"user\mods\SPTWorkshop.Rules\settings.json"};
+                    Fs.Check(files.Count==2&&files.All(f=>f.Size>0&&expected.Remove(f.Path)),"随包扩展缺少文件或混入额外内容，请重新解压完整的 Optional 文件夹。");
+                    title="SPTWorkshop.Rules";
+                }
                 if(Fs.CI.Equals(title,"BepInEx") || Fs.CI.Equals(title,"user"))
                     foreach(var f in files) f.Path=title+"\\"+f.Path;
                 return Install(title,files,manualSide);

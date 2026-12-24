@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v2.8.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v2.8.1-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -149,6 +149,7 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
         dict(id='cond',conditionType='HandoverItem',value=100,target=[tid])]))))
     before=disk()
     import shutil
+    if not (tool/'Optional').exists():shutil.copytree(base/'Optional',tool/'Optional')
     helper=tool/'TestHost.exe'
     assert not (tool/'SPT-Tuner.exe').exists()
     shutil.copyfile(base/'checks'/'IntegratedTests.exe',helper)

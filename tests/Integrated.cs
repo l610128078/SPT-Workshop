@@ -105,6 +105,19 @@ namespace Harbor {
             filter=4;Render();SelectVisible(true);
             await TestAdoptions(SelectedRows(),src);
             Fs.Check(outside.Count==0 && choices.Count==0 && T("EmptyTitle").Text=="没有未接管的模组" && e.Scan().Count(r=>r.Active)==16,"manual completion");
+            string folder=Path.Combine(home,"Optional");
+            string extra=Path.Combine(folder,"unexpected.dll");
+            File.WriteAllText(extra,"fixture");
+            bool denied=false;
+            try{e.Import(folder);}catch(Exception){denied=true;}
+            Fs.Check(denied,"unrelated files in Optional accepted");
+            File.Delete(extra);
+            var rules=e.Import(folder);
+            Fs.Check(rules.Parts.Single().Area=="server"&&!e.Inspect(rules).Active,"bundled rules import");
+            e.Change(new[]{rules.Id},true);
+            Fs.Check(File.Exists(Path.Combine(e.Runtime,@"user\mods\SPTWorkshop.Rules\settings.json")),"rules deployment");
+            e.Change(new[]{rules.Id},false);
+            e.Retire(rules.Id,true);
             filter=0;Render();w.Hide();
             Console.WriteLine("PASS manual adoption scroll, untouched neighbours, filtered batch, mixed selection and empty state");
             Console.WriteLine("PASS stable scroll, unchanged neighbours, mixed batch toggles and filtered selection");
