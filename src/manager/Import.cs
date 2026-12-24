@@ -122,23 +122,87 @@ namespace Harbor
             }
             return found.Values.OrderBy(r=>r.P.Title).ToList();
         }
-        public void Adopt(Row selected)
-        {
-            AdoptBatch(new[]{selected},new Dictionary<Row,Pack>());
+        // Merge into the staged copy only. Never modify a live folder in place.
+        void KeepLocal(Pack p,string source,string dest){
+            Fs.Guard(source);Fs.Guard(dest);
+            Directory.CreateDirectory(dest);
+            foreach(string file in Directory.EnumerateFileSystemEntries(source)){
+                string path=Fs.Safe(dest,Path.GetFileName(file));
+                Fs.Guard(file);Fs.Guard(path);
+                if(Directory.Exists(file))KeepLocal(p,file,path);
+                else if(!Fs.Exists(path)){
+                    p.Size+=new FileInfo(file).Length;p.Count++;
+                    Fs.Check(p.Count<=15000 && p.Size<=4294967296L,"合并后的模组超过导入限制。");
+                    File.Copy(file,path,false);
+                }else Fs.Check(!Directory.Exists(path),"文件和目录重名："+file);
+            }
         }
-        internal void AdoptBatch(Row[] targets,Dictionary<Row,Pack> completed)
+        internal Dictionary<Row,Pack> AdoptBatch(Row[] targets,string[] archives)
         {
             Ready();
             Fs.Check(targets.Length>0 && targets.All(r=>r.Manual && !r.Blocked && r.Problem==null),"请选择可接管的手动模组。");
+            Fs.Check(archives!=null && archives.Length>0 && archives.All(f=>File.Exists(f) &&
+                Regex.IsMatch(Path.GetExtension(f),@"^\.(zip|rar|7z)$",RegexOptions.IgnoreCase)),"接管需要原始 ZIP、RAR 或 7z 压缩包。");
             var names=new HashSet<string>(targets.Select(r=>r.P.Title),Fs.CI);
             Fs.Check(names.Count==targets.Length,"重复选择了同一个模组。");
-            var current=ScanManual(Scan(),names).ToDictionary(r=>r.P.Title,Fs.CI);
-            // Validate the entire selection before writing the first manifest.
-            foreach(var selected in targets)CheckManual(selected,current);
-            foreach(var selected in targets){
-                var p=current[selected.P.Title].P;
-                RegisterManual(p);
-                completed.Add(selected,p);
+            var managed=Scan();
+            Fs.Check(!managed.Any(r=>r.Blocked),"请先处理异常模组记录。");
+            var owned=new HashSet<string>(managed.SelectMany(r=>r.P.Parts).Select(u=>u.Relative),Fs.CI);
+            var selected=targets.SelectMany(r=>r.P.Parts).ToDictionary(u=>u.Relative,Fs.CI);
+            var current=ScanManual(managed,names);
+            var lookup=current.ToDictionary(r=>r.P.Title,Fs.CI);
+            foreach(var row in targets)CheckManual(row,lookup);
+            var packages=new List<Pack>();
+            var matches=new Dictionary<string,Pack>(Fs.CI);
+            var result=new Dictionary<Row,Pack>();
+            var journal=new Journal{Label="从原压缩包接管    "+String.Join("、",names)};
+            try{
+                foreach(string archive in archives){
+                    var p=ImportCore(archive,null,targets);
+                    packages.Add(p);
+                    Fs.Check(p.Parts.Any(u=>selected.ContainsKey(u.Relative)),"压缩包与所选模组路径不匹配："+p.Title);
+                    foreach(var u in p.Parts){
+                        Fs.Check(owned.Add(u.Relative),"与受管模组或其他压缩包冲突："+u.Name);
+                        var step=new Step{PackId=p.Id,Relative=u.Relative,Key=u.Key,Enable=true};
+                        string live=Target(u);Fs.Guard(live);
+                        Unit old;
+                        if(selected.TryGetValue(u.Relative,out old)){
+                            Fs.Check(old.Folder==u.Folder && Fs.Identity(live)==old.Key,"所选模组已变化："+u.Name);
+                            matches.Add(u.Relative,p);
+                        }
+                        if(Fs.Exists(live)){
+                            Fs.Check(old!=null || u.Area=="config","压缩包还包含未选择的模组，请一并勾选："+u.Name);
+                            Fs.Check(Directory.Exists(live)==u.Folder,"文件与目录类型冲突："+u.Name);
+                            step.OriginalKey=Fs.Identity(live);
+                            Fs.Tree(live);
+                            if(u.Folder)KeepLocal(p,live,Stored(p,u));
+                        }
+                        journal.Steps.Add(step);
+                    }
+                    Fs.AtomicRecord(Path.Combine(Package(p.Id),"manifest.json"),p);
+                }
+                var latest=ScanManual(managed,names).ToDictionary(r=>r.P.Title,Fs.CI);
+                foreach(var row in targets){
+                    CheckManual(row,latest);
+                    Fs.Check(row.P.Parts.All(u=>matches.ContainsKey(u.Relative)),"压缩包没有覆盖所选模组的全部安装位置："+row.P.Title);
+                    var packs=row.P.Parts.Select(u=>matches[u.Relative]).Distinct().ToArray();
+                    Fs.Check(packs.Length==1,"同名双端模组请选择完整的双端压缩包。");
+                    result.Add(row,packs[0]);
+                }
+                ApplyJournal(journal);
+                return result;
+            }catch{
+                // Retain the imported payload only while interrupted recovery still needs it.
+                if(!Interrupted)foreach(var p in packages){
+                    string path=Package(p.Id);
+                    string temp=Fs.Safe(Home,@"Inbox\"+p.Id);
+                    Fs.Guard(temp);Fs.Tree(path);
+                    Directory.Move(path,temp);
+                    try{Fs.Tree(temp);Directory.Delete(temp,true);}
+                    catch(IOException){Log("未能清理接管暂存目录    "+temp);}
+                    catch(UnauthorizedAccessException){Log("未能清理接管暂存目录    "+temp);}
+                }
+                throw;
             }
         }
         static void CheckManual(Row selected,Dictionary<string,Row> current)
@@ -152,24 +216,10 @@ namespace Harbor
                     Fs.CI.Equals(a.Relative,b.Relative) && a.Folder==b.Folder && a.Key==b.Key)),
                 "「"+expected.Title+"」已变化或已被接管。请刷新模组库后重新核对。");
         }
-        void RegisterManual(Pack p)
-        {
-            p.Id=Fs.Id();p.Added=DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-            var stage=Fs.Safe(Home,@"Inbox\"+p.Id);
-            Fs.Guard(stage);Fs.Check(!Fs.Exists(stage),"暂存目录冲突");
-            Directory.CreateDirectory(stage);
-            try{
-                Fs.Write(Path.Combine(stage,"manifest.json"),p);
-                Ready();
-                Fs.Check(Inspect(p).Active,"接管前文件发生变化，请刷新后重试。");
-                Directory.Move(stage,Package(p.Id));
-            }catch{
-                try{Fs.Tree(stage);Directory.Delete(stage,true);}catch{}
-                throw;
-            }
-            Log("接管并保持启用    "+p.Title+"    "+p.Category);
+        public Pack Import(string source,string manualSide=null){
+            return ImportCore(source,manualSide,null);
         }
-        public Pack Import(string source,string manualSide=null)
+        Pack ImportCore(string source,string manualSide,Row[] adoption)
         {
             Ready();
             string path=Path.GetFullPath(source).TrimEnd('\\');
@@ -192,7 +242,7 @@ namespace Harbor
                 return Install(titleFile,files,manualSide);
             }
             if(Fs.CI.Equals(ext,".rar") || Fs.CI.Equals(ext,".7z"))
-                return ImportArchive(path,titleFile,manualSide,Fs.CI.Equals(ext,".rar"));
+                return ImportArchive(path,titleFile,manualSide,Fs.CI.Equals(ext,".rar"),adoption);
             Fs.Check(Fs.CI.Equals(ext,".zip"),"请选择 ZIP、RAR、7z、已解压的模组文件夹或 DLL。");
             using(var zip=ZipFile.OpenRead(path)){
                 Fs.Check(zip.Entries.Count<=20000,"压缩包条目过多");
@@ -204,10 +254,10 @@ namespace Harbor
                     }
                     AddInput(files,e.FullName,e.Length,()=>e.Open());
                 }
-                return Install(titleFile,files,manualSide);
+                return Install(titleFile,files,manualSide,null,adoption);
             }
         }
-        Pack Install(string title,List<InputFile> files,string manualSide,Action<string> extract=null)
+        Pack Install(string title,List<InputFile> files,string manualSide,Action<string> extract=null,Row[] adoption=null)
         {
             Fs.Name(title);
             Fs.Check(files.Any(f=>Fs.CI.Equals(Path.GetExtension(f.Path),".dll")),"没有找到 DLL。此版只接受含 DLL 的 SPT 5 模组，请检查版本。");
@@ -217,6 +267,19 @@ namespace Harbor
                 foreach(var f in files){
                     Fs.Check(!Regex.IsMatch(f.Path,@"(^|\\)(SPT_Runtime|SPT_Data|user|BepInEx|EscapeFromTarkov_Data|GameAssembly\.dll|winhttp\.dll|version\.dll|doorstop_config\.ini|SPT\.Server\.dll|sptushonka[^\\]*)(\\|$)",RegexOptions.IgnoreCase),
                         "包含受保护的路径或不支持的安装结构："+f.Path);
+                }
+                if(adoption!=null){
+                    var candidates=adoption.SelectMany(r=>r.P.Parts).Where(u=>files.Any(f=>
+                        Fs.CI.Equals(f.Path.Split('\\')[0],u.Name) || (u.Folder && f.Path.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)
+                        && File.Exists(Fs.Safe(Target(u),f.Path))))).ToArray();
+                    Fs.Check(candidates.Length==1,"无法唯一匹配压缩包，请使用包含完整安装路径的原包。");
+                    var match=candidates[0];
+                    manualSide=match.Area;
+                    foreach(var f in files.Where(x=>!Note(x.Path) || x.Path.Contains("\\"))){
+                        if(match.Folder && !f.Path.StartsWith(match.Name+"\\",StringComparison.OrdinalIgnoreCase))f.Path=match.Name+"\\"+f.Path;
+                        f.Path=(match.Area=="client"?@"BepInEx\plugins\":@"user\mods\")+f.Path;
+                    }
+                    standard=true;
                 }
                 if(manualSide==null)throw new ChooseSide();
                 Fs.Check(manualSide=="client" || manualSide=="server","请选择正确的安装类型。");
@@ -288,7 +351,7 @@ namespace Harbor
                 try{Fs.Tree(stage);Directory.Delete(stage,true);}catch{}
                 throw;
             }
-            Log("导入并保持停用    "+p.Title+"    "+p.Category);return p;
+            if(adoption==null)Log("导入并保持停用    "+p.Title+"    "+p.Category);return p;
         }
     }
 }

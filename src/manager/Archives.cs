@@ -116,7 +116,7 @@ namespace Harbor
             Fs.Check(hr==0,"无法读取压缩包属性。");
             return value;
         }
-        Pack ImportArchive(string path,string title,string side,bool rar){
+        Pack ImportArchive(string path,string title,string side,bool rar,Row[] adoption){
             string dll=Fs.Safe(AppDomain.CurrentDomain.BaseDirectory,"7z.dll");
             Fs.Guard(dll);
             Fs.Check(File.Exists(dll),"缺少 7z.dll，请完整解压工坊运行包。");
@@ -169,7 +169,7 @@ namespace Harbor
                             int hr=reader.Extract(IntPtr.Zero,uint.MaxValue,0,sink);
                             Fs.Check(hr==0 && sink.Complete,sink.Error??"压缩包解压失败或内容不完整，未导入。");
                         }
-                    });
+                    },adoption);
                 }finally{reader.Close();Marshal.FinalReleaseComObject(reader);}
             }
         }

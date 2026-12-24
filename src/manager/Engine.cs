@@ -136,7 +136,7 @@ namespace Harbor
         public string State {get{return Blocked?"需检查":Active?"已启用":String.IsNullOrEmpty(Problem)?"已停用":"有冲突";}}
     }
     public class Step {
-        public string PackId, Relative, Key;
+        public string PackId, Relative, Key, OriginalKey;
         public bool Enable;
     }
     public class Journal {
@@ -462,10 +462,31 @@ namespace Harbor
 #if TEST
         public int FailAt=-1;
 #endif
+        string Original(Pack p,Unit u){
+            return Fs.Safe(Home,@"AdoptBackup\"+Fs.GuidName(p.Id)+"\\"+u.Relative);
+        }
+        void MoveOriginal(Pack p,Unit u,string key,bool restore){
+            string live=Target(u),backup=Original(p,u);
+            string from=restore?backup:live,to=restore?live:backup;
+            Fs.Guard(to);Fs.Tree(from);
+            Fs.Check(!Fs.Exists(to) && Fs.Identity(from)==key && Directory.Exists(from)==u.Folder,"接管前的文件发生变化："+u.Name);
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            Fs.Guard(to);
+            if(u.Folder)Directory.Move(from,to);else File.Move(from,to);
+        }
         private void Apply(Step step,bool rollback)
         {
             var p=Get(step.PackId);
             var u=p.Parts.Single(x=>x.Relative==step.Relative && x.Key==step.Key);
+            if(step.OriginalKey!=null){
+                Fs.Check(step.Enable,"接管记录异常。");
+                if(!rollback)MoveOriginal(p,u,step.OriginalKey,false);
+                else{
+                    if(!Fs.Exists(Stored(p,u)))Apply(new Step{PackId=p.Id,Relative=u.Relative,Key=u.Key,Enable=true},true);
+                    if(Fs.Exists(Original(p,u)))MoveOriginal(p,u,step.OriginalKey,true);
+                    return;
+                }
+            }
             bool deploying=step.Enable!=rollback;
             string from=deploying?Stored(p,u):Target(u),to=deploying?Target(u):Stored(p,u);
             Fs.Guard(from); Fs.Guard(to);
@@ -492,6 +513,16 @@ namespace Harbor
                 var live=Target(part);var local=Stored(p,part);
                 Fs.Guard(live);Fs.Guard(local);
                 Fs.Check(targets.Add(live),"中断记录重复，已暂停回退。");
+                if(step.OriginalKey!=null){
+                    string backup=Original(p,part);Fs.Guard(backup);
+                    bool saved=Fs.Exists(backup),stored=Fs.Exists(local);
+                    Fs.Check(step.Enable && (saved || stored) && Fs.Identity(saved?backup:live)==step.OriginalKey &&
+                        Fs.Identity(stored?local:live)==step.Key && (!saved || !stored || !Fs.Exists(live)),
+                        "接管回退检查失败："+part.Name);
+                    if(saved)Fs.Tree(backup);
+                    if(!stored)Fs.Tree(live);
+                    continue;
+                }
                 string dest=step.Enable?local:live,source=step.Enable?live:local;
                 if(Fs.Exists(dest) && Fs.Identity(dest)==step.Key)continue;
                 Fs.Check(!Fs.Exists(dest) && Fs.Exists(source) && Fs.Identity(source)==step.Key,"回退前检查失败，请核对同名文件或缺失项目："+part.Name);

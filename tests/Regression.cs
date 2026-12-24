@@ -19,6 +19,12 @@ namespace Harbor {
     static void Fake(string game){
         foreach(string f in new[]{"EscapeFromTarkov.exe",@"SPT_Runtime\Server.exe",@"SPT_Runtime\Launcher.exe",@"BepInEx\plugins\sptushonka\SPTushonka.Core.dll"})Put(Path.Combine(game,f));
     }
+    static string Archive(string root,string name,params string[] entries){
+        string path=Path.Combine(root,name+".zip");
+        using(var zip=System.IO.Compression.ZipFile.Open(path,System.IO.Compression.ZipArchiveMode.Create))
+            foreach(string entry in entries)using(var writer=new StreamWriter(zip.CreateEntry(entry).Open()))writer.Write("replacement");
+        return path;
+    }
     static void ManualMods(string root){
         string game=root+@"\manual-game",home=root+@"\manual-tool";
         Fake(game);Directory.CreateDirectory(home);
@@ -37,20 +43,37 @@ namespace Harbor {
         engine.Emergency();
         OK(Fs.Identity(left)==before && Fs.Identity(right)==second && File.Exists(single),"unmanaged files survive emergency disable");
         var one=list.Single(r=>r.P.Category=="客户端");
+        string both=Archive(root,"Shared-original","user/mods/Shared/Server.dll","BepInEx/plugins/Shared/Nested/Client.dll",
+            "BepInEx/config/Shared.cfg","user/mods/Shared/new.json");
+        string loose=Archive(root,"single-original","Single.dll");
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new string[0]),"original archive required");
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new[]{single}),"raw DLL cannot adopt");
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new[]{loose}),"wrong archive refused");
         File.Move(single,single+".old");Put(single);
-        Refuse(()=>engine.AdoptBatch(new[]{pair,one},new System.Collections.Generic.Dictionary<Row,Pack>()),"stale batch refused");
+        Refuse(()=>engine.AdoptBatch(new[]{pair,one},new[]{both,loose}),"stale batch refused");
         OK(!engine.Scan().Any(),"stale manual selection registers nothing");
-        Refuse(()=>engine.Adopt(one),"replaced manual DLL refused after scan");
+        Refuse(()=>engine.AdoptBatch(new[]{one},new[]{loose}),"replaced manual DLL refused after scan");
         File.Move(left+@"\Server.dll",root+@"\oldServer.dll");
         Put(left+@"\Server.dll");
-        Refuse(()=>engine.Adopt(pair),"same-size DLL replaced inside a manual folder refused");
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new[]{both}),"same-size DLL replaced inside a manual folder refused");
         pair=engine.External(engine.Scan(),"Shared").Single();
         OK(pair.P.Category=="双端" && pair.P.Count==3,"targeted rescan checks both loaders");
-        engine.Adopt(pair);
+        before=Fs.Identity(left);second=Fs.Identity(right);
+        engine.FailAt=2;
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new[]{both}),"interrupted archive adoption");
+        engine.FailAt=-1;
+        OK(!engine.Interrupted && !engine.Scan().Any() && Fs.Identity(left)==before && Fs.Identity(right)==second &&
+            File.ReadAllText(left+@"\Server.dll")=="demo","failed replacement restores originals");
+        engine.AdoptBatch(new[]{pair},new[]{both});
         var adopted=engine.Scan().Single();
-        OK(adopted.Active && Fs.Identity(left)==before && Fs.Identity(right)==second &&
-            engine.External(engine.Scan()).Count==1,"in-place adoption retains both NTFS identities, no duplicates");
-        Refuse(()=>engine.Adopt(pair),"same mod cannot be adopted twice");
+        OK(adopted.Active && Fs.Identity(left)!=before && Fs.Identity(right)!=second &&
+            File.ReadAllText(left+@"\Server.dll")=="replacement" && File.ReadAllText(right+@"\Nested\Client.dll")=="replacement" &&
+            File.ReadAllText(game+@"\BepInEx\config\Shared.cfg")=="replacement" && File.Exists(left+@"\new.json") &&
+            File.ReadAllText(left+@"\config.json")=="custom" && engine.External(engine.Scan()).Count==1 &&
+            File.ReadAllText(Path.Combine(home,"AdoptBackup",adopted.P.Id,@"server\Shared\Server.dll"))=="demo",
+            "archive adoption replaces conflicts, preserves extras and backs up originals");
+        before=Fs.Identity(left);second=Fs.Identity(right);
+        Refuse(()=>engine.AdoptBatch(new[]{pair},new[]{both}),"same mod cannot be adopted twice");
         var ids=new[]{adopted.P.Id};
         engine.FailAt=1;
         Refuse(()=>engine.Change(ids,false),"interrupted adopted mod disable rolls back");
@@ -58,20 +81,20 @@ namespace Harbor {
         OK(Fs.Identity(left)==before && Fs.Identity(right)==second,"both manual sides recovered together");
         engine.Change(ids,false);
         OK(!Directory.Exists(left) && !Directory.Exists(right) && File.Exists(single)
-            && File.ReadAllText(game+@"\BepInEx\config\Shared.cfg")=="separate","adopted disable leaves unrelated plugins and settings");
+            && !File.Exists(game+@"\BepInEx\config\Shared.cfg"),"adopted disable includes packaged settings");
         Put(left+@"\foreign.dll");
         var conflict=engine.External(engine.Scan()).Single(x=>x.P.Title=="Shared");
-        Refuse(()=>engine.Adopt(conflict),"conflicting unowned folder is not adopted");
+        Refuse(()=>engine.AdoptBatch(new[]{conflict},new[]{both}),"conflicting unowned folder is not adopted");
         Directory.Move(left,root+@"\parked");
         engine.Change(ids,true);
         OK(Fs.Identity(left)==before && Fs.Identity(right)==second && File.ReadAllText(left+@"\config.json")=="custom",
             "adopted pair re-enabled with its original config");
-        engine.Adopt(engine.External(engine.Scan()).Single());
+        engine.AdoptBatch(new[]{engine.External(engine.Scan()).Single()},new[]{loose});
         OK(engine.Scan().Count(r=>r.Active)==2 && !engine.External(engine.Scan()).Any(),"loose client DLL adopted");
         Put(server+@"\Unsupported\mod.dll");Put(server+@"\Unsupported\setup.exe");Put(server+@"\BadLayout.dll");
         var problems=engine.External(engine.Scan());
         OK(problems.Count==2 && problems.All(r=>r.Problem!=null),"unsupported scripts and misplaced server DLL flagged");
-        Refuse(()=>engine.Adopt(problems.First()),"unsafe entry cannot be adopted");
+        Refuse(()=>engine.AdoptBatch(new[]{problems.First()},new[]{both}),"unsafe entry cannot be adopted");
     }
     public static void Main(){
         string root=Fs.Safe(AppDomain.CurrentDomain.BaseDirectory,"cases-"+Fs.Id().Substring(0,8));

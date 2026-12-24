@@ -340,38 +340,39 @@ namespace Harbor
             if(busy || targets.Length==0)return;
             try{
                 e.Ready();
-                string summary=targets.Length==1?"将「"+targets[0].P.Title+"」交给工坊管理？\n\n"+Locations(targets[0].P):
-                    "确认接管已选的 "+targets.Length+" 个手动模组？\n\n"+
-                    String.Join("\n",targets.Take(8).Select(r=>Locations(r.P)))+
-                    (targets.Length>8?"\n另有 "+(targets.Length-8)+" 个，请先核对勾选项。":"");
-                if(!Confirm(summary+"\n\n只登记位置，保留原文件和启用状态。之后停用（含全部停用）会将对应文件或整个文件夹移回库中，独立配置保持原位。","接管手动安装的模组"))return;
-                Busy(true,"",false);
-                try{await ApplyAdoptions(targets);}
+                var picker=new Dialog{Title="选择所选模组的原压缩包",Multiselect=targets.Length>1,
+                    Filter="原模组压缩包 (*.zip;*.rar;*.7z)|*.zip;*.rar;*.7z"};
+                if(picker.ShowDialog(w)!=true)return;
+                string summary=String.Join("\n",targets.Take(8).Select(r=>Locations(r.P)));
+                if(!Confirm("从 "+picker.FileNames.Length+" 个压缩包重新安装并接管 "+targets.Length+" 个手动项目？\n\n"+
+                    summary+(targets.Length>8?"\n…":"")+"\n\n将直接替换匹配的文件及包内同名配置，原件备份到 AdoptBackup。包内新增项目将一起安装并启用。请确认压缩包来源可信。","从原压缩包接管"))return;
+                Busy(true,"正在核对压缩包并备份原文件");
+                try{await ApplyAdoptions(targets,picker.FileNames);}
                 finally{Busy(false);Status();}
             }catch(Exception ex){Alert(Error(ex));}
         }
-        async Task ApplyAdoptions(Row[] targets){
+        async Task ApplyAdoptions(Row[] targets,string[] archives){
             var scroll=Find<ScrollViewer>("ListScroll");
             double offset=scroll.VerticalOffset;
-            var completed=new Dictionary<Row,Pack>();
-            Exception failure=null;
-            try{await Task.Run(()=>e.AdoptBatch(targets,completed));}
-            catch(Exception ex){failure=ex;}
+            var completed=await Task.Run(()=>e.AdoptBatch(targets,archives));
+            var shown=new HashSet<Pack>();
             var list=Find<StackPanel>("Rows");
             var cards=list.Children.OfType<Border>().ToDictionary(b=>(Row)b.Tag);
             foreach(var pair in completed){
                 var row=pair.Key;
                 outside.Remove(row);choices.Remove(row);
                 row.P=pair.Value;row.Manual=false;row.Active=true;
-                rows.Add(row);
+                bool first=shown.Add(row.P);
+                if(first)rows.Add(row);
                 Border card;if(!cards.TryGetValue(row,out card))continue;
-                if(filter==4)list.Children.Remove(card);
+                string query=Find<TextBox>("Search").Text.Trim();
+                if(!first || filter==4 || (filter!=0 && row.P.Category!=new[]{"全部","服务端","客户端","双端"}[filter])
+                    || row.P.Title.IndexOf(query,StringComparison.OrdinalIgnoreCase)<0)list.Children.Remove(card);
                 else ReplaceCard(card,row,false);
             }
             Subtitle();UpdateSelection();UpdateEmpty(list,rows.Count+outside.Count==0);
             scroll.ScrollToVerticalOffset(offset);
-            if(failure!=null)throw new IOException("已接管 "+completed.Count+" / "+targets.Length+" 个。"+Error(failure));
-            Info("已接管 "+completed.Count+" 个模组，文件仍在原位，保持启用。");
+            Info("已从压缩包接管并启用 "+shown.Count+" 个模组。原文件已备份到 AdoptBackup。");
         }
         void ReplaceCard(Border card,Row row,bool selected){
             var updated=Item(row,selected);

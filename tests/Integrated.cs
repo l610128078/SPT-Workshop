@@ -25,6 +25,15 @@ namespace Harbor {
         }
     }
     partial class App {
+        async Task TestAdoptions(Row[] targets,string root){
+            var archives=targets.Select(row=>{
+                string path=Path.Combine(root,row.P.Title+".zip");
+                using(var zip=System.IO.Compression.ZipFile.Open(path,System.IO.Compression.ZipArchiveMode.Create))
+                using(var writer=new StreamWriter(zip.CreateEntry("BepInEx/plugins/"+row.P.Title).Open()))writer.Write("replacement");
+                return path;
+            }).Reverse().ToArray();
+            await ApplyAdoptions(targets,archives);
+        }
         async Task CheckModList(string parent){
             string src=Path.Combine(parent,"archive-input");
             Directory.CreateDirectory(src);
@@ -72,13 +81,13 @@ namespace Harbor {
             var manual=outside[5];var neighbour=outside[6];
             choices[neighbour].IsChecked=true;UpdateSelection();
             Fs.Check(B("BatchAdopt").IsEnabled && !BatchTargets(true).Any(),"manual selection leaked to toggle");
-            await ApplyAdoptions(new[]{manual});w.UpdateLayout();
+            await TestAdoptions(new[]{manual},src);w.UpdateLayout();
             Fs.Check(filter==4 && manual.Active && !manual.Manual && scroll.VerticalOffset==y && SelectedRows().Single()==neighbour,"manual scroll or selection lost");
             for(int i=0;i<cards.Length;i++)if(i!=5)
                 Fs.Check(list.Children.Contains(cards[i]) && cards[i].Child==contents[i],"manual neighbour recreated");
             Find<TextBox>("Search").Text="Manual1";SelectVisible(true);
             Fs.Check(SelectedRows().Length==6,"filtered manual select");
-            await ApplyAdoptions(SelectedRows());w.UpdateLayout();
+            await TestAdoptions(SelectedRows(),src);w.UpdateLayout();
             Fs.Check(filter==4 && Find<TextBox>("Search").Text=="Manual1" && list.Children.Count==0 && outside.Count==9,"manual empty search");
             filter=0;Find<TextBox>("Search").Clear();w.UpdateLayout();
             var mixed=outside.First();
@@ -86,10 +95,10 @@ namespace Harbor {
             Fs.Check(BatchTargets(false).Single()==manual && !BatchTargets(true).Any(),"mixed adoption");
             var old=list.Children.OfType<Border>().Single(b=>b.Tag==mixed);
             var child=old.Child;
-            await ApplyAdoptions(new[]{mixed});
+            await TestAdoptions(new[]{mixed},src);
             Fs.Check(list.Children.Contains(old) && old.Child!=child && mixed.Active && SelectedRows().Single()==manual,"inline adoption");
             filter=4;Render();SelectVisible(true);
-            await ApplyAdoptions(SelectedRows());
+            await TestAdoptions(SelectedRows(),src);
             Fs.Check(outside.Count==0 && choices.Count==0 && T("EmptyTitle").Text=="没有未接管的模组" && e.Scan().Count(r=>r.Active)==16,"manual completion");
             filter=0;Render();w.Hide();
             Console.WriteLine("PASS manual adoption scroll, untouched neighbours, filtered batch, mixed selection and empty state");
