@@ -1,0 +1,44 @@
+name: Windows release v1.5.1
+on:
+  push:
+    branches: [publish/v1.5.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f995fb6e68b6b98b7e7d0529bc14b3bd243ea2eb
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: ./build.ps1 -Test
+      - name: Publish v1.5.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Get-Item dist/SPT-Workshop-v1.5.1-5.0.0-48982-Win64.zip
+          $hash = (Get-FileHash $zip).Hash
+          $notes = @"
+          适用于 SPT 5.0.0 / EFT 48982，Windows 10/11 x64，.NET Framework 4.8。
+
+          ### 修复数据库校验失败
+          旧版直接改动 globals.json 或地图 base.json 可能导致服务端拒绝启动。新版停止向数据库写入新修改，保留角色、藏身处和 configs 编辑。全局 AI 上限、地图战局时间、首领刷新率、体能等数据库选项已停用。地图 AI 数量上限改用 bot.json，作用范围与旧全局设置不同。
+
+          1. 退出游戏、启动器、服务端与旧版工坊，备份角色及原工坊目录。
+          2. 下载 Win64.zip，将包内程序和 Tuner 合并覆盖到原工坊目录，保留 Tuner/history、Tuner/state.json 和绑定文件。
+          3. 如遇数据库验证失败，打开「修改器 → 历史与还原 → 仅还原数据库」。确认后重启服务端。此操作保留 PMC 配置与角色进度。
+          4. 没有旧记录或文件已被其他工具修改时，请从同版本原包恢复报错的数据库文件，不要覆盖 user 目录。
+
+          ### 藏身处设施
+          支持按本机允许的等级手动设置和一键满级，直接生效，无需逐级确认。降级前请清空相关设施并领取产物。
+
+          已通过模拟测试，未在真实游戏中验证。SHA-256 为 $hash
+          "@
+          gh release create v1.5.1 $zip.FullName --repo l610128078/SPT-Workshop --target f995fb6e68b6b98b7e7d0529bc14b3bd243ea2eb --title "SPT 工坊 v1.5.1 · 数据库校验修复与藏身处等级编辑" --notes $notes --latest
