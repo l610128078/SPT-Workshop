@@ -1,0 +1,54 @@
+name: Build SPT Workshop v2.2.0
+on:
+  push:
+    branches: [publish/v2.2.0]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c9af20a0551d45f0146aa9be24fea9825bb5f957
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: python tests/test_materials.py -v
+      - run: python tests/test_tasks.py -v
+      - run: python tests/test_progression.py -v
+      - run: python tests/test_services.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v2.2.0-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: l610128078/SPT-Workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=SPT-Workshop-v2.2.0-5.0.0-48982-Win64.zip
+          hash=$(sha256sum "dist/$file" | cut -c1-64)
+          cat >notes.md <<'END'
+          适用于 SPT 5.0.0 / 48982 · Windows 64 位。
+
+          跳蚤市场页可调整报价数量、价格、时长、卖家信誉与商品成色。快捷方案支持新报价快速成交、完整快速回保、免费维修、离线无损修复与恢复状态。无损修复只补至现有耐久上限，治疗只恢复生命、水分和能量。商人关系中交易和对话权限分别调整，实际可用项随本机配置变化。
+
+          退出游戏、启动器、服务端和工坊，备份后合并程序目录，保留模组库和 Tuner/history、Tuner/state.json。Windows 模拟测试通过，尚未在真实游戏内验证。
+          END
+          echo "SHA-256 · $hash" >>notes.md
+          gh release create v2.2.0 "dist/$file" --target c9af20a0551d45f0146aa9be24fea9825bb5f957 --title 'SPT 工坊 v2.2.0 · 商人、保险与跳蚤市场' --notes-file notes.md --latest
+          gh release download v2.2.0 -p "$file" -D verify
+          echo "$hash  verify/$file" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
