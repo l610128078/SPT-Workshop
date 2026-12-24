@@ -182,11 +182,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
-        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
+        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==4||i==14||i==21)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==4||i==14||i==22)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -586,7 +586,7 @@ namespace Harbor
         top.Children.Add(Label("本地规则  ·  "+d.fields.Count(f=>!f.id.StartsWith("p/"))+" 项","自定义方案只保存待应用的服务端设置，不包含角色和物品。"));
         Body.Children.Add(Card(top,16));
         Head("快捷方案");
-        var desc=new Dictionary<string,string>{{"轻松搜刮","散落和容器物资翻倍，保留搜刮标记"},{"新手练习","降低 AI 数量与难度，关闭首领"},{"首领挑战","开启战局中的首领选项"},{"慢速探索","将游戏时间倍率调至 2"},{"保留装备","关闭死亡时的装备和任务物品丢失"},{"省心保险","提高返还率，缩短保险返还时间"},{"极速建造","建造与制作时间调到 30 秒"},{"晴日出击","只保留晴天天气权重"},{"恢复状态","补满当前角色的水分、能量与生命值"}};
+        var desc=new Dictionary<string,string>{{"快速成交","新报价成交率上下限设为 100%，不强制结算旧单"},{"免费维修","商人维修倍率归零，关闭随机耐久损失"},{"完整快速回保","返还率及配件保留率 100%，等待 60 秒"},{"满耐久报价","提高新生成商品的成色范围至满值"},{"开放常规交易","解锁已有常规商人，不修改对话权限"},{"提升商人关系","忠诚度调至上限，低于 2 的好感提升至 2"},{"无损修复","仓库与箱包中的装备恢复至现有耐久上限"},{"轻松搜刮","散落和容器物资翻倍，保留搜刮标记"},{"新手练习","降低 AI 数量与难度，关闭首领"},{"首领挑战","开启战局中的首领选项"},{"慢速探索","将游戏时间倍率调至 2"},{"保留装备","关闭死亡时的装备和任务物品丢失"},{"省心保险","提高返还率，缩短保险返还时间"},{"极速建造","建造与制作时间调到 30 秒"},{"晴日出击","只保留晴天天气权重"},{"恢复状态","离线免费治疗，补满水分、能量与生命值"}};
         var grid=new UniformGrid{Columns=3,Margin=new Thickness(0,0,-10,0)};
         int num=0;
         foreach(var kv in d.presets){
@@ -644,7 +644,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.1.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.2.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

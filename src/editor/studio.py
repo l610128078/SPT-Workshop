@@ -370,6 +370,9 @@ class Studio:
                 self.indexed=False
                 self.stacks={};self.catalog=[];self.goods={};self.stockRows=[];self.removable={}
                 self.notices.append('此角色结构异常，已关闭角色编辑。可切换角色或在模组管理器还原存档。'+str(exc)[:84])
+        if not getattr(self,'indexed',False):
+            for title in list(self.presets):
+                if any(k not in self.fields for k in self.presets[title]):del self.presets[title]
         if self.who:
             path=DB+'templates/quests.json'
             try:self.raw[path]=read(self.rt/path)
@@ -466,6 +469,35 @@ class Studio:
         for i,t in enumerate(self.doc(CFG+'trader.json')['updateTime']):
             self.pairs.append([a(eco,'商人补货间隔 · 秒',t['_name'].capitalize()+' '+title,'trader',('updateTime',i,'seconds',part),30,604800) for part,title in [('min','最短'),('max','最长')]])
         block(eco,'修理','repair','priceMultiplier 维修费用倍率 0 100 f|applyRandomizeDurabilityLoss 随机耐久损失|armorKitSkillPointGainPerRepairPointMultiplier 护甲修理技能倍率 0 20 f')
+        flea='跳蚤市场'
+        for path,label,lo,hi,kind in [
+                ('dynamic.offerItemCount.default','默认报价数量',0,500,'int'),
+                ('dynamic.endTimeSeconds','报价时长（秒）',1,604800,'int'),
+                ('dynamic.priceRanges.default','普通价格倍率',0.01,100,'float'),
+                ('dynamic.priceRanges.pack','整包价格倍率',0.01,100,'float'),
+                ('dynamic.priceRanges.preset','预设价格倍率',0.01,100,'float'),
+                ('dynamic.rating','生成卖家信誉',-1000,100000,'float'),
+                ('sell.time','成交等待',0,86400,'float')]:
+            self.pairs.append([a(flea,'报价区间',label+n,'ragfair',path+'.'+k,lo,hi,kind)
+                               for k,n in [('min','下限'),('max','上限')]])
+        limits=[a(flea,'成交','成交率'+label+' %','ragfair','sell.chance.'+name+'SellChancePercent')
+                for name,label in [('min','下限'),('max','上限')]]
+        self.pairs.append(limits)
+        for key in limits:q('快速成交',key,100)
+        block(flea,'市场规则','ragfair','tieredFlea.enabled 按品类限制等级|dynamic.blacklist.enableBsgList 原版禁售清单|dynamic.blacklist.enableQuestList 禁售任务物品|dynamic.blacklist.traderItems 排除商人物品|dynamic.removeSeasonalItemsWhenNotInEvent 移除过期活动物品|offerListingTaxMultiplier 上架税倍率 0 100 f|dynamic.barter.chancePercent 以物易物概率%|dynamic.pack.chancePercent 整包报价概率% 0 100 f')
+        for key in self.fields:
+            if key=='ragfair/sell.chance.base':q('快速成交',key,100)
+            if key=='repair/priceMultiplier':q('免费维修',key,0)
+            if key=='repair/applyRandomizeDurabilityLoss':q('免费维修',key,False)
+            if key.startswith('insurance/') and key in self.presets['省心保险']:
+                q('完整快速回保',key,60 if key.endswith('/returnTimeOverrideSeconds') else self.presets['省心保险'][key])
+        for cid,entry in self.doc(CFG+'ragfair.json').get('dynamic',{}).get('condition',{}).items():
+            if not isinstance(entry,dict):continue
+            for mode in ['current','max']:
+                pair=[a(flea,'商品成色',str(entry.get('_name',cid))+(' 当前' if mode=='current' else ' 上限')+label,
+                        'ragfair',('dynamic','condition',cid,mode,k),0,1,'float') for k,label in [('min','下限'),('max','上限')]]
+                self.pairs.append(pair)
+                for key in pair:q('满耐久报价',key,1)
         ks=block(work,'建造与制作','hideout','overrideCraftTimeSeconds 制作秒数（-1默认） -1 604800|overrideBuildTimeSeconds 建造秒数（-1默认） -1 604800|craftingExpAmount 制作经验 0 1000 f|craftingExpForHoursOfCrafting 持续制作经验 0 1000 f')
         for k in ks[:2]:q('极速建造',k,30)
         block(work,'邪教圈','hideout','cultistCircle.maxRewardItemCount 奖励数量上限 1 30|cultistCircle.highValueThresholdRub 高价值阈值 1 99999999|cultistCircle.hideoutTaskRewardTimeSeconds 任务奖励秒数 1 604800')
@@ -507,8 +539,10 @@ class Studio:
             levels=js(read(ref)).get('loyaltyLevels',[])
             if not levels:continue
             group=name if name!='Btr' else 'BTR 司机'
-            for key,label,lo,hi,typ in [('standing','声望',-10,20,'float'),('salesSum','累计交易额',0,2000000000,'int'),('loyaltyLevel','忠诚等级',1,len(levels),'int'),('unlocked','解锁商人',0,1,'bool')]:
-                a('商人关系',group,label,'p',('TradersInfo',tid,key),lo,hi,typ,note='可能由游戏按声望与等级重新计算' if key=='loyaltyLevel' else '')
+            for key,label,lo,hi,typ in [('standing','声望',-10,20,'float'),('salesSum','累计交易额',0,2000000000,'int'),('loyaltyLevel','忠诚等级',1,len(levels),'int'),('unlocked','解锁商人',0,1,'bool'),('dialogueAvailable','允许对话',0,1,'bool')]:
+                field=a('商人关系',group,label,'p',('TradersInfo',tid,key),lo,hi,typ,note='可能由游戏按声望与等级重新计算' if key=='loyaltyLevel' else '')
+                if key=='unlocked':self.quick('开放常规交易',field,True)
+                if key=='loyaltyLevel' or (key=='standing' and field and float(self.fields[field]['value'])<2):self.quick('提升商人关系',field,hi if key=='loyaltyLevel' else 2)
     def progression(self):
         self.progressNotes=[]
         self.prestigeKey=None
@@ -904,6 +938,7 @@ class Studio:
                 path=('Inventory','items',i,'upd')+tuple(k.split('.'))
                 key=self.add('仓库管理',group,title+' · '+label,'p',path,lo,hi,typ,note=pos,virtual=default,tag='搜刮标记' if typ=='bool' else '')
                 if key:
+                    if k=='Repairable.Durability':self.quick('无损修复',key,hi)
                     self.stacks[key]=i
                     self.fields[key].update(tpl=tid,icon=self.icons.get(tid,''))
             if prop.get('StackMaxSize',1)>1:additem('StackObjectsCount','数量',1,prop['StackMaxSize'],default=count)
@@ -914,6 +949,17 @@ class Studio:
         self.room=max(0,self.height-self.start)*self.width
         self.stash=f'货币可直接输入目标总额，含仓库内的容器，不含随身装备    ·    底部可用 {self.room} 格'
         self.index_stock(byparent)
+        positions={x['_id']:i for i,x in enumerate(ls)}
+        for row in self.stockRows:
+            if row['cat']!='容器内部':continue
+            x=self.byid[row['uid']]
+            rep=(x.get('upd') or {}).get('Repairable') or {}
+            if not isinstance(rep,dict) or type(rep.get('MaxDurability')) not in (float,int):continue
+            i=positions[row['uid']]
+            field=self.add('仓库管理','容器内装备',row['name']+' · 耐久','p',('Inventory','items',i,'upd','Repairable','Durability'),0,rep['MaxDurability'],'float',note=row['pos'])
+            if field:
+                self.stacks[field]=i
+                self.quick('无损修复',field,rep['MaxDurability'])
         self.indexed=True
         self.currency_fields()
 
