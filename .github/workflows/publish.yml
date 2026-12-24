@@ -1,0 +1,60 @@
+name: Build SPT Workshop v2.5.0
+on:
+  push:
+    branches: [publish/v2.5.0]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c91f94e14de3ad44abc563f3bcee41648221388
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: python tests/test_materials.py -v
+      - run: python tests/test_tasks.py -v
+      - run: python tests/test_progression.py -v
+      - run: python tests/test_services.py -v
+      - run: python tests/test_storage.py -v
+      - run: python tests/test_templates.py -v
+      - run: python tests/test_waves.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v2.5.0-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: l610128078/SPT-Workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=SPT-Workshop-v2.5.0-5.0.0-48982-Win64.zip
+          hash=$(sha256sum "dist/$file" | cut -c1-64)
+          cat >notes.md <<'END'
+          适用于 SPT 5.0.0 / 48982 · Windows 64 位。
+
+          实验性物品模板页配合本版 Optional 服务端扩展使用。可按名称、类别或 ID 查询，调整现有重量、工效、后坐力、护甲、耐久、医疗资源、堆叠与弹药等受支持属性。影响同款模板的所有角色，重启服务端生效。已装 v2.4 扩展时请保留 settings.json 并更新扩展 DLL。停用前先整理超限物品。
+
+          退出游戏、启动器、服务端和工坊，备份后合并程序目录，保留模组库和 Tuner/history、Tuner/state.json。Windows 模拟测试通过，尚未在真实游戏内验证。
+          END
+          echo "SHA-256 · $hash" >>notes.md
+          gh release create v2.5.0 "dist/$file" --target 3c91f94e14de3ad44abc563f3bcee41648221388 --title 'SPT 工坊 v2.5.0 · 物品模板编辑' --notes-file notes.md --latest
+          gh release download v2.5.0 -p "$file" -D verify
+          echo "$hash  verify/$file" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
