@@ -329,6 +329,17 @@ AREA_NAMES = ('通风系统 安全门 卫生间 仓库 发电机 供暖系统 �
               '射击场 图书馆 Scav宝箱 照明系统 荣誉墙 空气过滤单元 太阳能 酿酒器 比特币矿场 '
               '圣诞树 破损的墙 健身房 武器架 武器架副面 装备架 邪教圈').split()
 
+QUEST_LABELS='锁定 可接取 进行中 可交付 已完成 失败 失败后可重试 已标记失败 已过期 等待解锁'.split()
+QUEST_CODES='Locked AvailableForStart Started AvailableForFinish Success Fail FailRestartable MarkedAsFailed Expired AvailableAfter'.split()
+REWARD_LABEL=dict(Experience='经验',TraderStanding='商人好感',Item='物品',Skill='技能',TraderUnlock='解锁商人',
+    AssortmentUnlock='商店解锁',NotificationPopup='通知',ProductionScheme='制作配方',Achievement='成就',Pockets='口袋')
+def quest_state(v):
+    if v in QUEST_CODES:return QUEST_CODES.index(v)
+    return int(v) if str(v) in '0 1 2 3 4 5 6 7 8 9'.split() else -1
+def completed_before(q):
+    timers=q.get('statusTimers') or {}
+    return quest_state(q.get('status'))==4 or not isinstance(timers,dict) or '4' in timers or 'Success' in timers
+
 class Studio:
     def __init__(self,rt,who=''):
         self.rt=rt
@@ -355,8 +366,7 @@ class Studio:
                 self.presets.pop('恢复状态',None)
                 self.stacks={};self.catalog=[];self.goods={};self.stockRows=[];self.removable={}
                 self.notices.append('此角色结构异常，已关闭角色编辑。可切换角色或在模组管理器还原存档。'+str(exc)[:84])
-        if self.who and any(isinstance(q,dict) and str(q.get('status')) in ('2','Started')
-                            for q in (self.pmc.get('Quests') if isinstance(self.pmc.get('Quests'),list) else [])):
+        if self.who:
             path=DB+'templates/quests.json'
             try:self.raw[path]=read(self.rt/path)
             except (ValueError,OSError):pass
@@ -923,7 +933,7 @@ class Studio:
         rows=DropRows(i for i,x in enumerate(self.inv['items']) if x['_id']in dropped)
         req(not any(self.stacks.get(k) in rows for k in parsed),'同一件物品已修改数值，请先撤下删除或重置修改。')
         return rows
-    def grant(self,cart,mailbox=None,ids=None,balances=False):
+    def grant(self,cart,mailbox=None,ids=None,balances=False,reward=False):
         if not cart:return []
         req(self.profile and self.goods and isinstance(cart,list),'找不到可用角色或物品。')
         mail=mailbox is not None
@@ -939,6 +949,11 @@ class Studio:
                 roots+=1
                 req(roots<=(80 if mail else 400),'单封邮件最多 80 堆附件。' if mail else '单次最多加入 400 个物品堆。')
                 w,h=self.sizes[tid];chosen=None
+                if reward:
+                    for part in line['parts'][1:]:
+                        props=self.items[part['_tpl']]['_props']
+                        w+=sum(max(0,int(props.get('ExtraSize'+d) or 0)) for d in ('Left','Right'))
+                        h+=sum(max(0,int(props.get('ExtraSize'+d) or 0)) for d in ('Up','Down'))
                 if not mail:
                     rows=range(self.start,self.height-h+1) if balances else range(self.height-h,self.start-1,-1)
                     for y in rows:
@@ -947,7 +962,7 @@ class Studio:
                             if slots.isdisjoint(cells):chosen=(x,y);slots|=cells;break
                         if chosen:break
                     req(chosen is not None,'仓库底部连续空格不足，无法放入 '+self.names[tid]+'。请整理仓库、减少数量或改用物资邮件。')
-                bundle=self.bundles.get(tid) or [dict(_id='root',_tpl=tid)]
+                bundle=line['parts'] if reward else self.bundles.get(tid) or [dict(_id='root',_tpl=tid)]
                 ids_new={q['_id']:fresh(ids) for q in bundle}
                 take=min(stack,cnt)
                 for j,q in enumerate(bundle):
@@ -1006,8 +1021,11 @@ class Studio:
             tid=order['id']
             changes.append(dict(name='附件 · '+self.names[tid],old='游戏中领取',new='× '+str(order['qty'])+('  战局内发现' if order.get('fir') and self.kinds[tid]!='Money' else ''),file='角色存档'))
         return sum(it['parentId']==stash for it in data)
-    def prepare(self,values,cart,remove=None,mail=None):
+    def prepare(self,values,cart,remove=None,mail=None,task=None):
         self.titles=defaultdict(list);edits=defaultdict(dict);changes=[];parsed={}
+        if task is not None:
+            req(not (values or cart or remove or mail),'任务请单独预览和应用。')
+            cart=self.plan_task(task,edits[self.profile],changes)
         for k,x in values.items():
             req(k in self.fields,'不适配的设置，请重读当前版本。')
             v=self.fields[k];typ=v['kind'];f,path=self.links[k]
@@ -1059,7 +1077,7 @@ class Studio:
                 '同一币种请只修改总额或单堆数量。')
             dropped,extra=self.plan_currency(balances,edits[self.profile])
             additions=self.grant(extra,ids=ids,balances=True)
-        else:additions=self.grant(cart,ids=ids)
+        else:additions=self.grant(cart,ids=ids,reward=task is not None)
         if dropped:edits.setdefault(self.profile,{})
         mailed=self.mail_plan(mail,edits[self.profile],changes,ids) if mail else 0
         if additions:
@@ -1086,6 +1104,150 @@ class Studio:
             plans[f]=dict(a=sha(raw),b=sha(out),steps=steps,undo=False)
         if TC_KEY in parsed:plans[self.profile]['tcBefore']=int(self.fields[TC_KEY]['value'])
         return plans,dict(changes=changes,count=len(plans),stacks=sum(x['parentId']==self.inv['stash'] for x in additions),mailed=mailed,removed=len(dropped or ()),character=self.profile in plans)
+    def task_table(self):
+        if not hasattr(self,'taskTemplates'):
+            raw=self.raw.get(DB+'templates/quests.json')
+            data=js(raw) if raw else {}
+            if isinstance(data,list):data={t['_id']:t for t in data}
+            req(isinstance(data,dict),'任务表格式错误')
+            self.taskTemplates=data
+        return self.taskTemplates
+
+    def tasks(self):
+        table=self.task_table()
+        existing=defaultdict(list)
+        for row in self.pmc.get('Quests') or []:
+            if isinstance(row,dict) and row.get('qid'):existing[row['qid']].append(row)
+        parents,children=defaultdict(list),defaultdict(list)
+        for key,t in table.items():
+            for cond in t.get('conditions',{}).get('AvailableForStart') or []:
+                if cond.get('conditionType')!='Quest':continue
+                target=cond.get('target')
+                for parent in (target if isinstance(target,list) else [target]):
+                    if parent and parent not in parents[key]:
+                        parents[key].append(parent);children[parent].append(key)
+        rows=[]
+        for key in dict.fromkeys([*existing,*table]):
+            t=table.get(key,{})
+            name=self.lang.get(key+' name') or self.lang.get(t.get('name')) or t.get('QuestName') or key
+            entries=existing.get(key,[])
+            status=quest_state(entries[0].get('status')) if len(entries)==1 else -1
+            state=QUEST_LABELS[status] if status>=0 else ('记录异常' if entries else '未入档')
+            conditions=[]
+            for c in t.get('conditions',{}).get('AvailableForStart') or []:
+                kind=c.get('conditionType')
+                target=c.get('target','')
+                if kind=='Quest':
+                    values=c.get('status') or []
+                    labels=' / '.join(QUEST_LABELS[quest_state(v)] if quest_state(v)>=0 else str(v) for v in values)
+                    conditions.append(f'{target} · {labels}'+(f" · 等待 {c['availableAfter']} 秒" if c.get('availableAfter') else ''))
+                else:conditions.append(f"{kind} {self.traders.get(str(target),target)} {c.get('compareMethod','')} {c.get('value','')}")
+            rewards=[]
+            for r in t.get('rewards',{}).get('Success') or []:
+                kind=r.get('type','?');target=r.get('target','')
+                desc=self.traders.get(str(target),target)
+                if kind=='Item':
+                    desc=' / '.join(dict.fromkeys(self.names.get(x.get('_tpl'),'?') for x in r.get('items',[]) if not x.get('parentId')))
+                rewards.append(f"{REWARD_LABEL.get(kind,kind)} {desc} {r.get('value','')}".strip())
+            rows.append(dict(id=key,title=name,state=state,code=status,parents=parents[key],children=children[key],
+                             trader=self.traders.get(t.get('traderId'),'其他'),conditions=conditions,rewards=rewards,
+                             fixedTask=key in table,paid=bool(entries and completed_before(entries[0]))))
+        return rows
+
+    def plan_task(self,action,ops,changes):
+        req(getattr(self,'indexed',False) and isinstance(action,dict),'角色或任务不可用')
+        key=action['id'];new=action['code'];sync=action.get('sync') is True
+        table=self.task_table()
+        req(key in table,'仅支持本地固定任务，重复任务请在游戏中处理。')
+        t=table[key]
+        records=[(i,q) for i,q in enumerate(self.pmc['Quests']) if q.get('qid')==key]
+        req(len(records)==1,'任务缺失或重复，请核对存档。')
+        i,row=records[0];old=quest_state(row.get('status'))
+        req(type(new)==int and 0<=new<=9 and old>=0 and new!=old,'请选择不同的有效状态。')
+        req(not completed_before(row) or new==4,'已有完成记录，请用历史撤销，避免重复领奖。')
+        req(not sync or (old in (1,2,3) and new==4 and not completed_before(row)),'仅支持首次完成可接取、进行中或可交付的任务。')
+        req(new!=9 or (row.get('availableAfter') or 0)>time.time(),'缺少有效等待时间，不能设为等待解锁。')
+        base=('characters','pmc')
+        name=self.lang.get(key+' name') or t.get('QuestName') or key
+        def change(path,value,label):
+            before=get(self.pmc,path)
+            if before==value:return
+            ops[base+path]=value
+            changes.append(dict(name=label,old=str(before),new=str(value),file='角色存档'))
+        timers=row.get('statusTimers')
+        req(timers is None or isinstance(timers,dict),'任务时间记录异常')
+        timers=dict(timers or {})
+        named=any(k in QUEST_CODES for k in timers)
+        timers[QUEST_CODES[new] if named else str(new)]=int(time.time())
+        status=row['status']
+        value=(QUEST_CODES[new] if status in QUEST_CODES else str(new)) if isinstance(status,str) else new
+        updated=dict(row,status=value,statusTimers=timers)
+        if new!=9:updated.pop('availableAfter',None)
+        ops[base+('Quests',i)]=updated
+        label=('完成并同步奖励' if sync else '仅改状态，不发奖励')+' · '+name
+        changes.append(dict(name=label,old=QUEST_LABELS[old],new=QUEST_LABELS[new],file='角色存档'))
+        self.titles[self.who].append(label)
+        if not sync:return []
+        orders=[];seen=set();delta=defaultdict(float);unlock=set()
+        rewards=t.get('rewards',{}).get('Success')
+        req(isinstance(rewards,list),'任务缺少奖励表，请在游戏内完成。')
+        for r in rewards:
+            kind=r['type'];target=r.get('target');rid=r.get('id')
+            req(not rid or rid not in seen,'重复奖励编号，请检查模板。')
+            seen.add(rid)
+            if r.get('gameMode') and 'pve' not in r['gameMode']:
+                changes.append(dict(name='不适用 · '+kind,old='游戏模式',new='跳过',file='角色存档'))
+                continue
+            editions=r.get('availableInGameEditions')
+            if editions:
+                edition=self.doc(self.profile).get('info',{}).get('edition')
+                req(edition,'无法核对版本专属奖励。')
+                if edition not in editions:
+                    changes.append(dict(name='不适用 · '+kind,old='版本限定',new='跳过',file='角色存档'))
+                    continue
+            if kind=='Item':
+                req(not r.get('isEncoded'),'编码物品请在游戏内领取。')
+                parts=r['items'];roots=[x for x in parts if not x.get('parentId')]
+                req(roots and len({x['_id'] for x in parts})==len(parts),'奖励物品结构异常')
+                qty=0;used=0
+                for root in roots:
+                    group=[root];ids={root['_id']}
+                    for part in parts:
+                        if part.get('parentId') in ids:
+                            req(part.get('slotId') and part['_tpl'] in self.items,'奖励配件模板不完整')
+                            group.append(part);ids.add(part['_id'])
+                    used+=len(group)
+                    count=num((root.get('upd') or {}).get('StackObjectsCount',1),1,2000000000)
+                    req(root['_tpl'] in self.goods,'物品无法安全发放：'+self.names.get(root['_tpl'],root['_tpl'])+'，请在游戏内完成。')
+                    qty+=count
+                    orders.append(dict(id=root['_tpl'],qty=count,fir=bool(r.get('findInRaid')),parts=group))
+                req(used==len(parts) and qty==num(r.get('value',qty),1,2000000000),'奖励组件或数量不匹配，已取消。')
+            elif kind=='Experience':delta[('Info','Experience')]+=num(r['value'],0,2000000000)
+            elif kind=='TraderStanding':delta[('TradersInfo',target,'standing')]+=num(r['value'],-100,100,False)
+            elif kind=='TraderUnlock':unlock.add(target)
+            elif kind=='Skill':
+                indexes=[j for j,x in enumerate(self.pmc['Skills']['Common']) if x['Id']==target]
+                req(len(indexes)==1,'无法定位奖励技能 '+str(target))
+                delta[('Skills','Common',indexes[0],'Progress')]+=num(r['value'],0,5100,False)
+            elif kind in ('AssortmentUnlock','NotificationPopup'):
+                changes.append(dict(name=REWARD_LABEL[kind],old='随任务状态',new='游戏判定' if kind=='AssortmentUnlock' else '不生成弹窗',file='角色存档'))
+            else:raise ValueError('奖励需在游戏内处理：'+REWARD_LABEL.get(kind,kind)+'。本次未写入。')
+        for path,diff in delta.items():
+            value=round(get(self.pmc,path)+diff,6)
+            if path[0]=='Info':
+                req(0<=value<=2147483647,'经验值超出范围')
+                change(path,int(value),'累计经验')
+                change(('Info','Level'),bisect.bisect_right(self.levels,value),'角色等级')
+            elif path[0]=='Skills':
+                req(get(self.pmc,path)<=5100,'技能进度异常')
+                change(path,min(value,5100),'技能 · '+self.pmc['Skills']['Common'][path[2]]['Id'])
+            else:
+                req(-100<=value<=100,'商人好感度超出范围')
+                change(path,value,'好感度 · '+self.traders.get(path[1],path[1]))
+        for tid in sorted(unlock):
+            change(('TradersInfo',tid,'unlocked'),True,'解锁商人 · '+self.traders.get(tid,tid))
+        return orders
+
     def materials(self):
         """Reserve saved stash quantities once, strict FIR before unrestricted needs."""
         issues=[]
@@ -1362,6 +1524,8 @@ def dispatch(o):
             s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
         result=s.result()
         if getattr(s,'indexed',False):
+            try:result['tasks']=s.tasks()
+            except (KeyError,ValueError,TypeError,AttributeError):s.notices.append('无法完整读取任务表。')
             try:result['materials']=s.materials()
             except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
                 s.notices.append('材料需求无法完整读取，已停用补齐。')
@@ -1377,8 +1541,8 @@ def dispatch(o):
         return result
     req(cmd in ('preview','apply'),'操作无效。')
     req(s.fp==o['fp'],'游戏文件已在外部发生变化。请重读数据后再修改。')
-    plans,view=s.prepare(o.get('values',{}),o.get('cart',[]),o.get('remove'),o.get('mail'))
-    request=[s.who,s.fp,o.get('values',{}),o.get('cart',[]),o.get('remove'),o.get('mail')]
+    plans,view=s.prepare(o.get('values',{}),o.get('cart',[]),o.get('remove'),o.get('mail'),o.get('task'))
+    request=[s.who,s.fp,o.get('values',{}),o.get('cart',[]),o.get('remove'),o.get('mail'),o.get('task')]
     digest=sha(enc([view,request]).encode())
     if cmd=='apply':
         req(o.get('digest')==digest,'预览内容发生变化，已取消。')

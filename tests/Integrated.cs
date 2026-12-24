@@ -151,6 +151,11 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("任务管理");
+            Fs.Check(d.tasks.Length==1 && d.tasks[0].code==2 && d.tasks[0].fixedTask,"quest table missing");
+            focusQuest="task";Render();
+            var taskPreview=Call(Query("preview",null,new{id="task",code=4,sync=true}));
+            Fs.Check(taskPreview.stacks==1 && PendingCount==0,"quest preview failed");
             Page("智能仓库");
             Fs.Check(d.materials.rows.Length==1 && d.materials.rows[0].missing==100,"incorrect material demand");
             Fill(d.materials.rows);Fill(d.materials.rows);

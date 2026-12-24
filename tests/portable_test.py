@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v1.9.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v2.0.0-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -135,7 +135,9 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     example=json.loads(profile.read_bytes())
     example['characters']['pmc']['Quests']=[dict(qid='task',status=2)]
     dump(profile,example)
-    dump(db/'templates/quests.json',dict(task=dict(conditions=dict(AvailableForFinish=[
+    dump(db/'templates/quests.json',dict(task=dict(
+        rewards=dict(Success=[dict(type='Item',value=500,items=[dict(_id='reward',_tpl=tid,upd=dict(StackObjectsCount=500))])]),
+        conditions=dict(AvailableForFinish=[
         dict(id='cond',conditionType='HandoverItem',value=100,target=[tid])]))))
     before=disk()
     import shutil
@@ -153,6 +155,17 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
         raise AssertionError('integrated writes failed')
     assert disk()==before
     helper.unlink()
+    state=call('load')
+    req_task=dict(who=name,fp=state['fp'],task=dict(id='task',code=4,sync=True))
+    preview=call('preview',**req_task)
+    assert disk()==before and preview['stacks']==1
+    call('apply',digest=preview['digest'],**req_task)
+    updated=call('load',who=name)
+    assert updated['tasks'][0]['paid'] and updated['stock'][0]['qty']==500
+    assert not updated['materials']['rows']
+    call('undo',side=name,whole=False)
+    assert disk()==before
+    print('PASS quest completion, exact reward amount, material refresh and byte-for-byte undo')
     state=call('load')
     request={'who':name,'fp':state['fp'],'values':{'p/characters.pmc.TarCoinBalance':'12345',
              'p/characters.pmc.Inventory.currencyTotal.'+tid:'1200000'}}
