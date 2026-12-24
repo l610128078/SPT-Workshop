@@ -668,6 +668,7 @@ class Studio:
         lang=js(read(locale/'ch.json')) if (locale/'ch.json').is_file() else js(read(locale/'en.json'))
         self.items=items;self.stacks={};self.names={};self.goods={};self.catalog=[]
         book=js(read(self.rt/DB/'templates/handbook.json'))
+        self.book_prices={r['Id']:r.get('Price') for r in book['Items']}
         self.icons=icon_info(book)
         self.kinds={t:items.get(rec.get('_parent'),{}).get('_name','') for t,rec in items.items()}
         self.bundles={};self.sizes={};self.disabled={}
@@ -783,6 +784,7 @@ class Studio:
         self.room=max(0,self.height-self.start)*self.width
         self.stash=f'货币可直接输入目标总额，含仓库内的容器，不含随身装备    ·    底部可用 {self.room} 格'
         self.index_stock(byparent)
+        self.indexed=True
         self.currency_fields()
 
     def currency_fields(self):
@@ -1074,6 +1076,112 @@ class Studio:
             plans[f]=dict(a=sha(raw),b=sha(out),steps=steps,undo=False)
         if TC_KEY in parsed:plans[self.profile]['tcBefore']=int(self.fields[TC_KEY]['value'])
         return plans,dict(changes=changes,count=len(plans),stacks=sum(x['parentId']==self.inv['stash'] for x in additions),mailed=mailed,removed=len(dropped or ()),character=self.profile in plans)
+    def overview(self):
+        """Read-only report. Never add display-only prices to the edit fingerprint."""
+        if not self.who:return None
+        p=self.pmc
+        problems=[]
+        def warn(title,detail):
+            problems.append(dict(title=title,detail=str(detail)))
+        def obj(x):return x if isinstance(x,dict) else {}
+        def seq(x):return x if isinstance(x,list) else []
+        def valid(x):return type(x) is int and x>=0
+        info=p['Info']
+        level,xp=info.get('Level'),info.get('Experience')
+        progress='经验未知'
+        if valid(xp) and self.levels:
+            expected=bisect.bisect_right(self.levels,xp)
+            if level!=expected:warn('等级与经验不符',f'累计经验对应 Lv.{expected}，请核对角色属性')
+            progress=f'{xp:,} 经验 · '+(f'升级还需 {self.levels[expected]-xp:,}' if expected<len(self.levels) else '已达最高等级')
+        else:warn('经验无法核对','请检查 Info.Experience 和经验表')
+        summary=[f"{info.get('Nickname')}   Lv.{level}     {progress}"]
+        quests,seen=defaultdict(int),set()
+        for q in seq(p.get('Quests')):
+            q=obj(q);uid=q.get('qid')
+            if not isinstance(uid,str) or not uid:warn('任务缺少编号','检查 Quests 列表');continue
+            if uid in seen:warn('任务编号重复',uid);continue
+            seen.add(uid)
+            status=str(q.get('status'))
+            if status in ('2','Started'):quests[2]+=1
+            elif status in ('3','AvailableForFinish'):quests[3]+=1
+            elif status in ('4','Success'):quests[4]+=1
+        traders=obj(p.get('TradersInfo'))
+        for tid,row in traders.items():
+            ll=obj(row).get('loyaltyLevel')
+            if ll is not None and not valid(ll):warn('忠诚等级异常',self.traders.get(tid,tid))
+        opened=sum(obj(t).get('unlocked') is True and not obj(t).get('disabled') for t in traders.values())
+        summary.append(f'任务   进行中 {quests[2]}   可交付 {quests[3]}   完成 {quests[4]}      商人已解锁 {opened}/{len(traders)}')
+        counters=obj(obj(obj(p.get('Stats')).get('Eft')).get('OverallCounters'))
+        stats={}
+        for row in seq(counters.get('Items')):
+            key=seq(obj(row).get('Key'))
+            if len(key)==1 and key[0] in ('Sessions','Survived','Kills') and valid(row.get('Value')):
+                stats[key[0]]=row['Value']
+        runs=stats.get('Sessions')
+        rate=f"{stats['Survived']/runs:.1%}" if runs and 'Survived' in stats else '—'
+        summary.append(f"PMC 战局 {stats.get('Sessions','—')}    生存率 {rate}    击杀 {stats.get('Kills','—')}    TarCoin {p.get('TarCoinBalance','—')}")
+        inv=obj(p.get('Inventory'))
+        nodes,occupied={},{}
+        sid=inv.get('stash')
+        for i,row in enumerate(seq(inv.get('items'))):
+            row=obj(row);uid=row.get('_id')
+            if not isinstance(uid,str) or not uid:warn('物品缺少编号',f'Inventory.items[{i}]');continue
+            if uid in nodes:warn('物品编号重复',uid);continue
+            nodes[uid]=row
+        if not sid or sid not in nodes:warn('主仓库记录缺失','检查 Inventory.stash')
+        checked=set()
+        for uid,row in nodes.items():
+            parent=row.get('parentId')
+            if parent and parent not in nodes:warn('找不到上级容器',uid+' → '+str(parent))
+            path=set();cur=uid
+            while cur in nodes and cur not in checked:
+                if cur in path:warn('物品循环包含',cur);break
+                path.add(cur);cur=nodes[cur].get('parentId')
+            checked.update(path)
+            tid=row.get('_tpl')
+            if tid not in self.items:warn('缺少模板，请核对模组',f'{uid} · {tid}');continue
+            props=obj(self.items[tid].get('_props'))
+            qty=obj(row.get('upd')).get('StackObjectsCount',1)
+            cap=props.get('StackMaxSize')
+            if not valid(qty) or qty==0 or (valid(cap) and cap and qty>cap):
+                warn('堆叠数量异常',f'{uid} · 数量 {qty}，上限 {cap}')
+            if not sid or parent!=sid:continue
+            loc=obj(row.get('location'))
+            x,y=loc.get('x'),loc.get('y')
+            w,h=props.get('Width'),props.get('Height')
+            if loc.get('r') in (1,'Vertical'):w,h=h,w
+            if not all(valid(v) for v in (x,y,w,h)) or not w or not h or row.get('slotId')!='hideout':
+                warn('仓库位置或尺寸无效',uid);continue
+            if x+w>getattr(self,'width',0) or y+h>getattr(self,'height',0) or w*h>10000:
+                warn('疑似超出仓库边界',uid);continue
+            collision=False
+            for a in range(x,x+w):
+                for b in range(y,y+h):
+                    if occupied.setdefault((a,b),uid)!=uid:collision=True
+            if collision:warn('基础占格可能重叠',uid+' · 请在游戏内核对折叠状态')
+        if not getattr(self,'indexed',False):
+            warn('未完成仓库索引','无法估值，请核对物品和模板数据')
+            return dict(summary=summary,issues=problems,values=[])
+        try:prices=obj(js(read(self.rt/DB/'templates/prices.json')))
+        except (OSError,ValueError):prices={}
+        totals=defaultdict(int)
+        for row in self.stockRows:
+            if valid(row['qty']) and row['qty']:totals[row['id']]+=row['qty']
+        values=[]
+        rub,usd,eur,gp=CURRENCY
+        for tid,qty in totals.items():
+            price=prices.get(tid);source='本地价格'
+            if tid==rub:price,source=1,'面值'
+            if not valid(price) or not price:price,source=self.book_prices.get(tid),'手册价'
+            if not valid(price) or not price:price,source=0,'无报价'
+            values.append(dict(id=tid,name=self.names.get(tid,tid),qty=qty,unit=price,amount=price*qty,
+                               source=source,cat='现金' if tid in (rub,usd,eur) else '物品'))
+        values.sort(key=lambda x:(-x['amount'],x['name']))
+        for cat in ('物品','现金'):
+            rows=[v for v in values if v['cat']==cat]
+            summary.append(f"{cat}已知估值  ₽ {sum(v['amount'] for v in rows):,}     共 {len(rows)} 种 · 无报价 {sum(not v['unit'] for v in rows)} 种")
+        return dict(summary=summary,issues=problems,values=values)
+
     def result(self):
         return dict(users=self.users,who=self.who,fp=self.fp,fields=sorted(self.fields.values(),key=lambda v:v['group']!='货币余额'),catalog=getattr(self,'catalog',[]),
             stock=self.stockRows,stash=self.stash,presets=self.presets)
@@ -1127,7 +1235,11 @@ def dispatch(o):
     if cmd=='load':
         if TC_KEY in s.fields:
             s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
-        result=s.result();result['history']=hist.report(s.who)
+        result=s.result()
+        try:result['overview']=s.overview()
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+            s.notices.append('概览读取不完整，请核对角色和本地模板。')
+        result['history']=hist.report(s.who)
         result['databaseFiles']=sorted(hist.database_files)
         if hist.database_files:
             s.notices.insert(0,'旧版曾修改受校验的数据库。请在「历史与还原」选择「仅还原数据库」后再启动服务端。')

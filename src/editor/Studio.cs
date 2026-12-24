@@ -29,7 +29,11 @@ namespace Harbor
  public class Order {public string id; public int qty;public bool fir;}
  public class Diff {public string name,old,@new,file;}
  public class Entry {public string side,when,info;public int files,count;}
+ public class Finding {public string title,detail;}
+ public class Estimate {public string id,name,cat,source;public decimal qty,unit,amount;}
+ public class Overview {public string[] summary;public Finding[] issues;public Estimate[] values;}
  public class Data {
+    public Overview overview;
     public string[] databaseFiles; public bool pending,character; public int count,stacks,mailed,removed;
     public string fp,who,stash,digest,error,warning;
     public Dictionary<string,string> users;
@@ -172,11 +176,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
-        string[] glyphs={"\uE734","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
+        string[] sections={"快捷方案","智能概览","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==1||i==9||i==16)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==2||i==10||i==17)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -207,7 +211,15 @@ namespace Harbor
         }catch(Exception ex){if(d!=null){suppressed=true;Users.SelectedValue=d.who;suppressed=false;}Fail(ex);}
         finally{Wait(false);}
     }
+    class ViewState {public string query,category;public int index;public bool changed;}
+    readonly Dictionary<string,ViewState> filters=new Dictionary<string,ViewState>();
+    bool remember;
+    void Locate(string target,string id){
+        filters[target]=new ViewState{query=id};
+        Page(target);
+    }
     void Set(Data data){
+        if(d==null||data.who!=d.who||data.pending){filters.Clear();remember=false;reportTab="概览";}
         stale=false;d=data;ResetOrders();fields=(d.fields??new Field[0]).ToDictionary(x=>x.id);
         suppressed=true;Users.ItemsSource=d.users==null?null:d.users.Select(x=>new ProfileOption{Key=x.Key,Value=x.Value}).ToList();Users.SelectedValue=d.who;suppressed=false;
         if(d.pending || (d.databaseFiles!=null && d.databaseFiles.Length>0))page="历史与还原";
@@ -217,6 +229,9 @@ namespace Harbor
     void Page(string n){
         if(d==null)return;
         if(d.pending)n="历史与还原";
+        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="物品目录"))
+            filters[page]=new ViewState{query=Search.Text,category=Groups.SelectedItem as string,index=current,changed=only};
+        remember=true;
         page=n;current=0;only=false;Info("");
         foreach(var kv in menu){
             kv.Value.Foreground=Col(kv.Key==n?mint:"#BAC5C8");kv.Value.Background=Col(kv.Key==n?"#3D3326":"Transparent");
@@ -226,12 +241,18 @@ namespace Harbor
         bool items=n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
         B("Batch").Content=n=="藏身处设施"?"一键满级":"批量设置";
-        V("Batch",!items && Tags().Length>0);V("Only",!items||n=="仓库移除");V("Pictures",items||n=="仓库管理");
-        L("Placeholder").Text=items?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
+        V("Batch",!items && Tags().Length>0);V("Only",n!="智能概览"&&(!items||n=="仓库移除"));V("Pictures",items||n=="仓库管理");
+        L("Placeholder").Text=(items||n=="智能概览")?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
         if(!special){
             suppressed=true;Search.Clear();
-            IEnumerable<string> categories=items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
+            IEnumerable<string> categories=n=="智能概览"?new[]{"物品","现金","无报价"}:items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
             Groups.ItemsSource=new[]{"全部分类"}.Concat(categories.Distinct()).ToList();Groups.SelectedIndex=0;
+            ViewState state;
+            if(filters.TryGetValue(n,out state)){
+                Search.Text=state.query;
+                if(state.category!=null && Groups.Items.Contains(state.category))Groups.SelectedItem=state.category;
+                current=state.index;only=state.changed;
+            }
             suppressed=false;
         }
         Render();
@@ -241,7 +262,7 @@ namespace Harbor
         return (Groups.SelectedIndex<=0||group==(string)Groups.SelectedItem)&&data.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0;
     }
     List<Field> Filtered(){
-        return d.fields.Where(f=>f.page==page && (!only||draft.ContainsKey(f.id)) && Matches(f.group,f.title+" "+f.note+" "+f.group+" "+f.source)).ToList();
+        return d.fields.Where(f=>f.page==page && (!only||draft.ContainsKey(f.id)) && Matches(f.group,f.title+" "+f.note+" "+f.group+" "+f.source+" "+f.tpl)).ToList();
     }
     void Render(){
         if(d==null)return;
@@ -250,6 +271,7 @@ namespace Harbor
         V("Placeholder",Search.Text.Length==0);F<ScrollViewer>("Scroll").ScrollToTop();
         B("Only").Foreground=Col(only?mint:secondary);
         if(page=="快捷方案")Presets();
+        else if(page=="智能概览")Report();
         else if(page=="历史与还原")History();
         else if(page=="物品目录"||page=="物资邮件")Catalog();
         else if(page=="仓库移除")Removals();
@@ -331,6 +353,63 @@ namespace Harbor
         var ok=Btn("加入待应用列表",()=>{string str=val.IsVisible?val.Text.Trim():(string)toggle.SelectedItem;
             foreach(var f in targets())Change(f.id,str);dlg.Close();Render();},"Primary");ok.Margin=new Thickness(0,16,0,0);box.Children.Add(ok);dlg.ShowDialog();
     }
+    string reportTab="概览";
+    string valueSort="总价";
+    void Report(){
+        L("Intro").Text="当前角色的已读取存档   ·   不含未应用草稿   ·   点击重读可更新";
+        var report=d.overview;
+        if(report==null){AddHelp(String.IsNullOrEmpty(d.who)?"请先选择一个已初始化的角色。":"无法读取概览，请核对存档和模板。");return;}
+        var tabs=new WrapPanel();
+        foreach(string name in new[]{"概览","存档体检","仓库估值"}){
+            string target=name;
+            var b=Btn(name=="存档体检"?name+"  "+report.issues.Length:name,()=>{
+                reportTab=target;current=0;suppressed=true;Groups.SelectedIndex=0;Search.Clear();suppressed=false;Render();
+            });
+            b.Margin=new Thickness(0,0,8,10);b.Foreground=Col(name==reportTab?mint:secondary);
+            tabs.Children.Add(b);
+        }
+        Body.Children.Add(tabs);
+        V("Filter",reportTab=="仓库估值");
+        if(reportTab=="概览"){
+            Head("角色与进度");
+            for(int i=0;i<report.summary.Length;i++){
+                if(i==3)Head("仓库价值");
+                Body.Children.Add(Card(Txt(report.summary[i],14,i>=3?mint:white,true)));
+            }
+            AddHelp("体检发现 "+report.issues.Length+" 条待核对记录。统计缺失时显示 — 。估值仅计算有报价的仓库物品。");
+            return;
+        }
+        if(reportTab=="存档体检"){
+            AddHelp("仅检查等级经验、任务编号、商人忠诚值格式、物品关系、堆叠与主仓库基础占格。折叠与配件尺寸请在游戏内核对。");
+            total=report.issues.Length;if(current*pageSize>=total)current=0;
+            if(total==0)Head("已检查项目未发现异常");
+            foreach(var issue in report.issues.Skip(current*pageSize).Take(pageSize))
+                Body.Children.Add(Card(Label(issue.title,issue.detail)));
+            return;
+        }
+        AddHelp("含仓库与箱包，不含随身装备、安装配件和装填弹药。定位可查看容器路径，不会勾选移除。GP 币计入物品。无报价不计入合计。");
+        var rows=report.values.Where(v=>(Groups.SelectedIndex<=0||v.cat==(string)Groups.SelectedItem||
+            (Groups.SelectedIndex==3&&v.unit==0)) && (v.name+" "+v.id).IndexOf(Search.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToList();
+        total=rows.Count;if(current*pageSize>=total)current=0;
+        var bar=new DockPanel();
+        foreach(string sort in new[]{"数量","单价","总价"}){
+            string key=sort;
+            Right(bar,Btn((sort==valueSort?"↓ ":"")+sort,()=>{valueSort=key;current=0;Render();}));
+        }
+        bar.Children.Add(Txt("已知小计  ₽ "+rows.Sum(v=>v.amount).ToString("N0")+"    ·    "+total+" 种",14,mint,true));
+        Body.Children.Add(Card(bar));
+        if(total==0)AddHelp(report.values.Length==0?"没有可估值的记录，请核对体检结果。":"当前条件没有匹配项。");
+        foreach(var v in rows.OrderByDescending(x=>valueSort=="数量"?x.qty:valueSort=="单价"?x.unit:x.amount).Skip(current*pageSize).Take(pageSize)){
+            var line=new DockPanel();
+            string tid=v.id;
+            Right(line,Btn("定位",()=>Locate("仓库移除",tid)));
+            if(fields.Values.Any(f=>f.page=="仓库管理"&&f.tpl==tid))
+                Right(line,Btn("编辑",()=>Locate("仓库管理",tid)));
+            Right(line,Txt(v.unit==0?"无报价":"₽ "+v.amount.ToString("N0"),14,v.unit==0?secondary:mint,true));
+            line.Children.Add(Label(v.name+"   × "+v.qty.ToString("N0"),v.source+(v.unit==0?"":"  ₽ "+v.unit.ToString("N0"))+"    ·    "+v.id));
+            Body.Children.Add(Card(line));
+        }
+    }
     void Presets(){
         L("Intro").Text="可叠加方案，也可逐项微调。后选的方案会覆盖同一项的待应用值。";
         var top=new DockPanel();
@@ -396,7 +475,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.7.2";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.8.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

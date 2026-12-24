@@ -151,6 +151,12 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("智能概览");
+            Fs.Check(d.overview!=null,"overview missing");
+            reportTab="存档体检";Render();
+            reportTab="仓库估值";Render();
+            Groups.SelectedIndex=3;Render();
+            reportTab="概览";
             Page("物资邮件");
             mailText="附件待选";
             Status();
@@ -172,6 +178,15 @@ namespace Harbor {
             await Task.Run(()=>Call(Query("apply",plan.digest),true,d.who));
             Set(await Task.Run(()=>Call(new{cmd="load",who=d.who})));
             Fs.Check(Count==0 && d.history.Length==2 && d.stock.Length==2,"history excluded applied batch");
+            Page("智能概览");
+            reportTab="仓库估值";Render();
+            Search.Text="卢布";
+            Locate("仓库管理",d.stock.First().id);
+            Fs.Check(Filtered().Count>0,"failed to find stack");
+            Locate("仓库移除",d.stock.First().id);
+            Fs.Check(total==2 && Count==0,"locate changed selection");
+            Page("智能概览");
+            Fs.Check(Search.Text=="卢布","lost overview filter");
             Page("仓库移除");
             remove.Add(d.stock.First().uid);
             plan=await Task.Run(()=>Call(Query("preview")));

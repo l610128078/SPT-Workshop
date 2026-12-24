@@ -1,5 +1,8 @@
 # SPT Workshop · SPT 工坊
 
+修改器 → 智能概览显示已读取的 PMC 数据。体检只提示问题，不会自动修复。仓库估值按本地 prices.json 和手册价计算，含箱包，不含随身装备、安装配件和已装填弹药。无报价物品不参与合计，估值不代表实际售价。
+
+
 **为 SPT 5.0.0 / EFT 48982 制作的中文 Windows 桌面工具。** 在同一窗口管理模组、调整离线规则、整理仓库，或给自己的 PMC 留一封带物资的系统邮件。写入前可逐项预览，角色与服务端规则可分别撤销。
 
 [下载工坊 Windows 版](https://github.com/l610128078/SPT-Workshop/releases/latest) · [使用和还原指南](docs/guide.txt) · [构建与测试](docs/BUILD.md) · [数据与还原机制](docs/DATA.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
@@ -79,7 +82,7 @@
 ## 快速开始
 
 1. 准备自己的 Windows x64 环境、.NET Framework 4.8 和匹配版本的离线 SPT。先创建角色，然后退出游戏、启动器和服务端。
-2. 使用已经构建的 `SPT-Workshop-v1.7.2-5.0.0-48982-Win64.zip`。如果下载的是 GitHub 源码，请按[构建指南](docs/BUILD.md)生成运行包。
+2. 使用已经构建的 `SPT-Workshop-v1.8.0-5.0.0-48982-Win64.zip`。如果下载的是 GitHub 源码，请按[构建指南](docs/BUILD.md)生成运行包。
 3. 将运行包完整解压到与游戏同一 NTFS 分区的独立目录。例如游戏放在 `E:\Games\SPT`，工具放在 `E:\Tools\Workshop`。保留解压出来的 `Tuner` 目录。
 4. 打开 `SPT-ModManager.exe`，选择游戏根目录的 `EscapeFromTarkov.exe`。先在「还原与存档」里检查角色并建立还原点。
 5. 在修改器右上角确认角色，选择改动并点击「预览修改」。确认写入后再启动 SPT。`Ctrl+1` 和 `Ctrl+2` 分别切换模组管理和修改器。
