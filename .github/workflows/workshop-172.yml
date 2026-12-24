@@ -1,0 +1,28 @@
+name: Build SPT Workshop v1.7.2
+on:
+  push:
+    branches: [check/adopt-172]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a53020fde317c6e1cc517cb998d039db7aabc925
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v1.7.2-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
