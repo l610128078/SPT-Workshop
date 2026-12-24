@@ -10,6 +10,17 @@ class Storage(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         self.path.with_name('SPTWorkshop.Rules.dll').touch()
         store(self.path,dict(grids={},items={}))
+    def test_move(self):
+        s=self.load()
+        self.assertEqual(len(s.layout()),2)
+        for pos in ([0,0],[3,0],[-1,1]):
+            with self.assertRaises(ValueError):s.prepare({},[],task=dict(moves=dict(cash=pos)))
+        before=self.file.read_bytes()
+        plan,_=s.prepare({},[],task=dict(moves=dict(cash=[2,1])))
+        h=History(self.rt,self.rt,lambda:None)
+        h.commit(plan,s.titles)
+        self.assertEqual(js(self.file.read_bytes())['characters']['pmc']['Inventory']['items'][2]['location'],dict(x=2,y=1))
+        h.undo(s.who);self.assertEqual(self.file.read_bytes(),before)
     def test_expansion(self):
         s=self.load()
         key=next(k for k in s.runtimeLinks if k.endswith('.CellsH'))

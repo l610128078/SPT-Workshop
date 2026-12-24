@@ -174,6 +174,8 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("可视化仓库");
+            Fs.Check(d.tiles!=null&&d.cols>0,"layout");
             Page("个性化");
             SetLook(new Appearance{zoom=105},false);
             Fs.Check(view.LayoutTransform.Value.M11==1.05,"zoom");

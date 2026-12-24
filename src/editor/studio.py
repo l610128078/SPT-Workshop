@@ -1394,11 +1394,55 @@ class Studio:
             tid=order['id']
             changes.append(dict(name='附件 · '+self.names[tid],old='游戏中领取',new='× '+str(order['qty'])+('  战局内发现' if order.get('fir') and self.kinds[tid]!='Money' else ''),file='角色存档'))
         return sum(it['parentId']==stash for it in data)
+    def layout(self):
+        req(0<self.width<=200 and 0<self.height<=200,'仓库规格无法核对。')
+        children=defaultdict(list)
+        for r in self.inv['items']:children[r.get('parentId')].append(r)
+        cells=[]
+        for i,r in enumerate(self.inv['items']):
+            if r.get('parentId')!=self.inv['stash']:continue
+            uid=r['_id'];tid=r['_tpl'];loc=r['location']
+            req(r.get('slotId')=='hideout' and isinstance(loc,dict),'特殊仓库槽位不支持移动。')
+            p=self.items[tid]['_props']
+            w,h=p['Width'],p['Height']
+            todo=list(children[uid]);seen=set()
+            while todo:
+                sub=todo.pop();sid=sub['_id']
+                req(sid not in seen,'配件关系异常。');seen.add(sid)
+                if isinstance(sub.get('location'),dict):continue
+                cp=self.items[sub['_tpl']]['_props']
+                w+=sum(max(0,cp.get('ExtraSize'+d) or 0) for d in ('Left','Right'))
+                h+=sum(max(0,cp.get('ExtraSize'+d) or 0) for d in ('Up','Down'))
+                todo.extend(children[sid])
+            if loc.get('r') in (1,'Vertical'):w,h=h,w
+            cells.append(dict(i=i,uid=uid,title=self.names.get(tid,tid),x=loc['x'],y=loc['y'],w=w,h=h,
+                              qty=(r.get('upd') or {}).get('StackObjectsCount',1)))
+        return cells
+
+    def plan_layout(self,action,ops,changes):
+        cells=self.layout()
+        moves=action['moves']
+        req(isinstance(moves,dict) and set(moves)<={c['uid'] for c in cells},'仓库物品已发生变化。')
+        used=set()
+        for c in cells:
+            pair=moves.get(c['uid'],[c['x'],c['y']])
+            x,y=pair;w,h=c['w'],c['h']
+            req(all(type(n)==int for n in (x,y,w,h)) and 0<w<=self.width and 0<h<=self.height and
+                0<=x<=self.width-w and 0<=y<=self.height-h,'物品超出仓库边界 '+c['title'])
+            region={(a,b) for a in range(x,x+w) for b in range(y,y+h)}
+            req(used.isdisjoint(region),'物品重叠或配件占格需要核对 '+c['title']);used.update(region)
+            if [x,y]==[c['x'],c['y']]:continue
+            for k,v in [('x',x),('y',y)]:
+                if c[k]!=v:ops[BAG+(c['i'],'location',k)]=v
+            changes.append(dict(name='移动 · '+c['title'],old=f"{c['x']+1}, {c['y']+1}",new=f'{x+1}, {y+1}',file='角色存档'))
+        self.titles[self.who].append('仓库布局')
+
     def prepare(self,values,cart,remove=None,mail=None,task=None):
         self.titles=defaultdict(list);edits=defaultdict(dict);changes=[];parsed={}
         if task is not None:
             req(not (values or cart or remove or mail),'任务请单独预览和应用。')
-            cart=self.plan_task(task,edits[self.profile],changes)
+            if 'moves' in task:self.plan_layout(task,edits[self.profile],changes)
+            else:cart=self.plan_task(task,edits[self.profile],changes)
         for tid in {k.split('.')[1] for k in values if k.startswith('settings/items.') and k.count('.')==2}:self.template_fields(tid)
         for k,x in values.items():
             req(k in self.fields,'不适配的设置，请重读当前版本。')
@@ -1952,6 +1996,8 @@ def dispatch(o):
         result['progressNotes']=getattr(s,'progressNotes',[])
         result['passCost']=getattr(s,'passCost',-1)
         if getattr(s,'indexed',False):
+            try:result.update(tiles=s.layout(),cols=s.width,lines=s.height)
+            except (KeyError,ValueError,TypeError,AttributeError):s.notices.append('无法核对仓库布局。')
             try:result['tasks']=s.tasks()
             except (KeyError,ValueError,TypeError,AttributeError):s.notices.append('无法完整读取任务表。')
             try:result['materials']=s.materials()
