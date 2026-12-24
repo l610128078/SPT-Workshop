@@ -263,7 +263,7 @@ namespace Harbor
         L("Placeholder").Text=n=="战局统计"?"搜索日期、地图、撤离状态或出口":n=="任务管理"?"搜索任务名称、ID 或商人":n=="智能仓库"?"搜索物品、任务、设施或模板 ID":(items||n=="智能概览")?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
         if(!special){
             suppressed=true;Search.Clear();
-            IEnumerable<string> categories=n=="战局统计"?new[]{"PMC","Scav"}:n=="任务管理"?questStates.Concat(new[]{"未入档","记录异常"}):n=="智能仓库"?new[]{"任务","藏身处","手动核对"}:n=="智能概览"?new[]{"物品","现金","无报价"}:items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
+            IEnumerable<string> categories=n=="战局统计"?new[]{"PMC","Scav","未知"}:n=="任务管理"?questStates.Concat(new[]{"未入档","记录异常"}):n=="智能仓库"?new[]{"任务","藏身处","手动核对"}:n=="智能概览"?new[]{"物品","现金","无报价"}:items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
             Groups.ItemsSource=new[]{"全部分类"}.Concat(categories.Distinct()).ToList();Groups.SelectedIndex=0;
             ViewState state;
             if(filters.TryGetValue(n,out state)){
@@ -283,13 +283,19 @@ namespace Harbor
         return d.fields.Where(f=>f.page==page && (!only||draft.ContainsKey(f.id)) && Matches(f.group,f.title+" "+f.note+" "+f.group+" "+f.source+" "+f.tpl)).ToList();
     }
     readonly System.Windows.Threading.DispatcherTimer raidTimer=new System.Windows.Threading.DispatcherTimer();
-    bool readingRaids;
+    bool readingRaids;string lastRaidStamp;Data lastRaidOwner;int raidTicks;
     async void ReadRaids(){
         if(page!="战局统计"||!view.IsVisible||busy||readingRaids||check||d==null)return;
         var owner=d;readingRaids=true;
         try{
+            string path=Path.Combine(engine.Game,@"SPT_Runtime\user\raid-reports",owner.who??"");
+            Fs.Guard(path);var file=new FileInfo(path);
+            string stamp=file.Exists?file.Length+"-"+file.LastWriteTimeUtc.Ticks:"missing";
+            if(lastRaidOwner==owner&&lastRaidStamp==stamp&&++raidTicks<30)return;
             var result=await Task.Run(()=>Call(new{cmd="reports",who=owner.who}));
-            if(d!=owner||page!="战局统计"||busy||owner.raidKey==result.raidKey)return;
+            if(d!=owner||page!="战局统计"||busy)return;
+            lastRaidOwner=owner;lastRaidStamp=stamp;raidTicks=0;
+            if(owner.raidKey==result.raidKey){L("Intro").Text=owner.raidInfo;return;}
             owner.raids=result.raids;owner.raidInfo=result.raidInfo;owner.raidKey=result.raidKey;
             var scroll=F<ScrollViewer>("Scroll");double offset=scroll.VerticalOffset;
             Render();scroll.ScrollToVerticalOffset(offset);
@@ -342,7 +348,14 @@ namespace Harbor
             }
             brush=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill,Opacity=1-next.dim/100.0};
         }
-        if(save){Fs.Check(!check,"检查模式不可保存。");Fs.AtomicRecord(appearanceFile,next);}
+        if(save){Fs.Check(!check,"检查模式不可保存。");if(brush!=null){
+                string folder=Path.Combine(baseDir,"Backgrounds");Fs.Guard(folder);Directory.CreateDirectory(folder);
+                string digest=Fs.Digest(next.image);
+                string local=Path.Combine(folder,digest+Path.GetExtension(next.image));Fs.Guard(local);
+                if(!File.Exists(local))File.Copy(next.image,local);
+                Fs.Check(Fs.Digest(local)==digest,"背景副本校验失败");next.image=local;
+            }
+            Fs.AtomicRecord(appearanceFile,next);}
         F<Grid>("Surface").Background=brush;
         view.FontFamily=font;
         view.LayoutTransform=new ScaleTransform(next.zoom/100.0,next.zoom/100.0);
@@ -373,7 +386,7 @@ namespace Harbor
         var controls=new DockPanel();
         Right(controls,Btn("保存外观",()=>{
             SetLook(new Appearance{image=image,dim=(int)dim.Value,zoom=(int)zoom.Value,font=fonts.SelectedItem as string??look.font},true);
-            Info("已保存外观。背景引用原图片路径，请保留原文件。");
+            Info("已保存外观。自定义图片已在工坊内保留副本。");
         }));
         Right(controls,Btn("恢复默认",()=>{SetLook(new Appearance(),true);Render();}));
         controls.Children.Add(fonts);panel.Children.Add(controls);Body.Children.Add(Card(panel));
@@ -403,7 +416,8 @@ namespace Harbor
         Fs.Guard(backup);Fs.Guard(stage);Directory.CreateDirectory(stage);
         var moved=new List<string>();var added=new List<string>();
         try{
-            for(int i=0;i<tracks.Length;i++){
+            bool same=tracks.SequenceEqual(MusicFiles(dir),StringComparer.OrdinalIgnoreCase);
+            for(int i=0;!same&&i<tracks.Length;i++){
                 string src=tracks[i];Fs.Guard(src);
                 Fs.Check(AudioFile(src)&&new FileInfo(src).Length>0,"无效音乐文件 "+src);
                 string name=System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(src),"^music-[0-9]{3}-?","",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -416,7 +430,7 @@ namespace Harbor
             ready();
             Fs.Check(version==MusicVersion(dir),"音乐目录有变化，请重试。");
             Directory.CreateDirectory(backup);
-            foreach(string file in MusicFiles(dir).Concat(new[]{settings}).Where(File.Exists)){
+            foreach(string file in (same?new string[0]:MusicFiles(dir)).Concat(new[]{settings}).Where(File.Exists)){
                 File.Move(file,Path.Combine(backup,Path.GetFileName(file)));moved.Add(file);
             }
             foreach(string file in Directory.GetFiles(stage)){
@@ -462,7 +476,7 @@ namespace Harbor
         body.Children.Add(buttons);body.Children.Add(loop);
         var volume=Percent(body,"音量",0,100,(int)Math.Round(level*100));
         body.Children.Add(Btn("备份并保存",()=>{
-            if(MessageBox.Show(dialog,"将重排插件目录中的 music- 曲目并覆盖 settings.txt。旧文件将移至 Tuner\\MusicBackups。"+(tracks.Count==0?"列表为空，将移出全部曲目。":"")+"继续吗？","主菜单音乐",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)dialog.DialogResult=true;
+            if(MessageBox.Show(dialog,"曲目有变动时会重排插件目录中的 music- 文件。将更新 settings.txt。旧文件将移至 Tuner\\MusicBackups。"+(tracks.Count==0?"列表为空，将移出全部曲目。":"")+"继续吗？","主菜单音乐",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)dialog.DialogResult=true;
         }));
         if(dialog.ShowDialog()==true)WriteMusic(dir,version,tracks.ToArray(),(int)volume.Value,loop.IsChecked==true,ready);
     }
@@ -556,19 +570,23 @@ namespace Harbor
     void Row(Field f){
         var row=new DockPanel();var outer=Card(row);
         string val=draft.ContainsKey(f.id)?draft[f.id]:f.value;
-        var reset=Btn("\uE7A7",()=>{draft.Remove(f.id);double y=F<ScrollViewer>("Scroll").VerticalOffset;Render();F<ScrollViewer>("Scroll").ScrollToVerticalOffset(y);});
+        Action<string> set=null;
+        var reset=Btn("\uE7A7",()=>{if(!only&&set!=null){set(f.value);return;}draft.Remove(f.id);double y=F<ScrollViewer>("Scroll").VerticalOffset;Render();F<ScrollViewer>("Scroll").ScrollToVerticalOffset(y);});
         reset.FontFamily=new FontFamily("Segoe MDL2 Assets");reset.ToolTip="还原为 "+f.value;reset.MinWidth=30;reset.Padding=new Thickness(4,0,4,0);Right(row,reset,32);
         if(f.group=="获取额度" && page=="通行证与声望")
-            Right(row,Btn("恢复额度",()=>{Change(f.id,f.max.ToString());Render();}));
+            Right(row,Btn("恢复额度",()=>{set(f.max.ToString());}));
         Action mark=()=>{bool on=draft.ContainsKey(f.id);outer.BorderBrush=Col(on?"#B38851":"#2A3639");reset.Foreground=Col(on?mint:secondary);reset.IsEnabled=on;};
         if(f.kind=="bool"){
             var b=Btn(val,null);Action style=()=>{bool on=(string)b.Content=="开启";b.Foreground=Col(on?"#86E1BA":secondary);b.Background=Col(on?"#203D35":"#283236");};
+            set=value=>{b.Content=value;Change(f.id,value);style();mark();};
             b.Click+=(o,e)=>{b.Content=(string)b.Content=="开启"?"关闭":"开启";Change(f.id,(string)b.Content);style();mark();};style();Right(row,b,100);
         }else if(f.kind=="enum"){
             var cb=new ComboBox{ItemsSource=f.options,SelectedItem=val};
+            set=value=>cb.SelectedItem=value;
             cb.SelectionChanged+=(o,e)=>{if(cb.SelectedItem!=null){Change(f.id,(string)cb.SelectedItem);mark();}};Right(row,cb,150);
         }else{
             var tb=new TextBox{Text=val,TextAlignment=TextAlignment.Right,FontFamily=new FontFamily("Consolas"),FontSize=14};
+            set=value=>tb.Text=value;
             tb.TextChanged+=(o,e)=>{Change(f.id,tb.Text.Trim());mark();};tb.GotKeyboardFocus+=(o,e)=>tb.SelectAll();Right(row,tb,128);
         }
         bool tc=f.id=="p/characters.pmc.TarCoinBalance";
@@ -883,7 +901,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.7.1";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.7.2";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

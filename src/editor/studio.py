@@ -1900,10 +1900,10 @@ def raid_report(rt,who):
         return type(n) in (int,float) and 0<=n<=10**16
     for row in map(lower,rows):
         rid=row.get('reportid')
-        if row.get('profileid')!=who[:-5] or not isinstance(rid,str) or not rid or rid in seen:continue
+        if str(row.get('profileid')).lower()!=who[:-5].lower() or not isinstance(rid,str) or not rid or rid in seen:continue
         end=row.get('endedat')
         if not amount(end) or end>=32503680000:continue
-        side='Scav' if str(row.get('side')).lower() in ('scav','savage') else 'PMC'
+        side='Scav' if str(row.get('side')).lower() in ('scav','savage') else 'PMC' if str(row.get('side')).lower() in ('pmc','usec','bear') else '未知'
         loc=str(row.get('location') or '未知')[:60]
         status=str(row.get('exitstatus') or '—').upper()[:30]
         def val(k):

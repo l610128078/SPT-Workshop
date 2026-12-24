@@ -17,5 +17,8 @@ class Reports(unittest.TestCase):
             self.assertIsNone(a['net'])
             self.assertIn('森林',b['title'])
             self.assertEqual(b['net'],-30)
+            self.assertEqual(b['side'],'未知')
+            store(p,dict(Reports=[dict(row,ProfileId=who[:-5].upper(),Side='Pmc')]))
+            self.assertEqual(raid_report(rt,who)['raids'][0]['side'],'PMC')
             with self.assertRaises(ValueError):raid_report(rt,'../bad.json')
 if __name__=='__main__':unittest.main()

@@ -165,6 +165,8 @@ namespace Harbor {
                 string copy=SaveMusic(dir,root,stamp,new[]{second,first},42,false,()=>{});
                 Fs.Check(File.Exists(Path.Combine(copy,"music-001-a.wav"))&&File.ReadAllText(MusicFiles(dir)[0])=="fixture2"&&File.ReadAllText(second)=="fixture2","music order");
                 Fs.Check(File.ReadAllLines(Path.Combine(dir,"settings.txt")).SequenceEqual(new[]{"0.42","false"}),"music settings");
+                string onlySettings=SaveMusic(dir,root,MusicVersion(dir),MusicFiles(dir),22,true,()=>{});
+                Fs.Check(Directory.GetFiles(onlySettings).Length==1&&MusicFiles(dir).Length==2,"volume update copied tracks");
                 bool refused=false;
                 try{SaveMusic(dir,root,stamp,new string[0],0,true,()=>{});}catch(Exception){refused=true;}
                 Fs.Check(refused&&MusicFiles(dir).Length==2,"stale playlist");
