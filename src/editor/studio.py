@@ -134,7 +134,7 @@ class History:
         req(re.fullmatch('[a-f0-9]{32}',ident),'记录编号无效')
         return js(read(self.tx/(ident+'.json')))
     def report(self,who):
-        out=[];self.damaged=0
+        out=[];self.damaged=0;self.database_files=set()
         for side,stack in self.index().items():
             if side not in ('rules',who):continue
             for ident in reversed(stack):
@@ -142,6 +142,7 @@ class History:
                     entry=self.load(ident)
                     files=[f for f in entry['files'] if self.side(f)==side]
                     req(files and entry['id']==ident and isinstance(entry['when'],str),'记录不完整')
+                    self.database_files.update(f for f in files if f.startswith(DB))
                     out.append(dict(side='服务端' if side=='rules' else '角色',when=entry['when'],files=len(files),
                         info='、'.join(entry['titles'].get(side,[])[:6]),count=len(entry['titles'].get(side,[]))))
                 except (ValueError,TypeError,KeyError,OSError,AttributeError):
@@ -158,7 +159,7 @@ class History:
             req(sha(raw)==plan['a'],'文件已在外部改变，请重新读取。'+name)
             self.convert(raw,plan,False)
         self.tx.mkdir(exist_ok=True)
-        if add:store(self.tx/(add['id']+'.json'),add)
+        for entry in add or []:store(self.tx/(entry['id']+'.json'),entry)
         job={'index':before,'next':index,'files':files}
         store(self.pending,job)
         try:
@@ -204,9 +205,44 @@ class History:
                 req(sha(read(path))==plan['a'],'回退后校验失败。'+name)
         self.pending.unlink()
     def commit(self,plans,titles):
+        req(not any(f.startswith(DB) for f in plans),'SPT 数据库受启动校验保护，禁止直接修改。')
         index=self.index();ident=uuid.uuid4().hex
         for side in {self.side(f) for f in plans}:index.setdefault(side,[]).append(ident)
-        self.plan(index,plans,dict(id=ident,files=plans,when=stamp(),titles=titles))
+        self.plan(index,plans,[dict(id=ident,files=plans,when=stamp(),titles=titles)])
+    def restore_database(self):
+        # Split mixed batches without changing the original records. The profile
+        # stack can still refer to them. Only swap the index after all checks pass.
+        index=self.index()
+        keep=[];copies=[];plans={}
+        for ident in reversed(index.get('rules',[])):
+            entry=self.load(ident)
+            req(entry['id']==ident,'历史记录编号不匹配。')
+            rules={f:r for f,r in entry['files'].items() if self.side(f)=='rules'}
+            selected={f:r for f,r in rules.items() if f.startswith(DB)}
+            if not selected:
+                keep.append(ident)
+                continue
+            for name,rec in selected.items():
+                self.append_undo(plans,name,rec)
+            rest={f:r for f,r in rules.items() if f not in selected}
+            if rest:
+                new_id=uuid.uuid4().hex
+                titles=['保留配置 · '+Path(f).name for f in rest]
+                copies.append(dict(id=new_id,when=entry['when'],files=rest,titles={'rules':titles}))
+                keep.append(new_id)
+        req(plans,'没有可还原的数据库记录。请保留原工坊的 Tuner/history 和 state.json，或从同版本原包恢复报错文件。')
+        index['rules']=list(reversed(keep))
+        for name,plan in plans.items():
+            current=sha(read(movepath(self.rt,name)))
+            req(current==plan['a'],name+' 与修改记录不符，未覆盖。请从同版本原包核对并恢复该文件。')
+        self.plan(index,plans,copies)
+
+    @staticmethod
+    def append_undo(plans,name,rec):
+        plan=plans.setdefault(name,dict(a=rec['b'],b=rec['b'],steps=[],undo=True))
+        req(plan['b']==rec['b'],'记录间检测到外部改动，请逐次撤销。')
+        plan['b']=rec['a'];plan['steps'].extend(reversed(rec['steps']))
+
     def undo(self,side,whole=False):
         index=self.index();stack=index.get(side,[])
         req(stack,'该分区没有可撤销的记录。')
@@ -220,18 +256,13 @@ class History:
                 raise ValueError('此批次的还原文件缺失或异常，未写入。请检查 Tuner/history/'+ident+'.json。')
             for name,rec in old['files'].items():
                 if self.side(name)!=side:continue
-                plan=plans.setdefault(name,dict(a=rec['b'],b=rec['b'],steps=[],undo=True))
-                req(plan['b']==rec['b'],'记录间检测到外部改动，请逐次撤销。')
-                plan['b']=rec['a'];plan['steps'].extend(reversed(rec['steps']))
+                self.append_undo(plans,name,rec)
         for name,plan in plans.items():
             req(sha(read(movepath(self.rt,name)))==plan['a'],
                 '该文件在应用后有新改动，已保护当前进度。'+('请使用模组管理器的存档备份选择还原点。' if side!='rules' else name))
         self.plan(index,plans)
 
 
-BOSS=dict(bossBully='Reshala',bossKilla='Killa',bossTagilla='Tagilla',bossKnight='骑士三人组',bossKojaniy='Shturman',
-          bossGluhar='Glukhar',bossSanitar='Sanitar',bossPartisan='Partisan',bossKolontay='Kollontay',bossBoar='Kaban',
-          bossBoarSniper='Kaban 狙击手',sectantPriest='邪教祭司',bossZryachiy='Zryachiy',bossWedge='Köller')
 SK=dict(zip('Endurance Strength Vitality Health StressResistance Metabolism Immunity Perception Intellect Attention Charisma Pistol Revolver SMG Assault Shotgun Sniper LMG HMG Launcher AttachedLauncher Throwing Melee DMR AimDrills TroubleShooting Surgery CovertMovement Search MagDrills LightVests HeavyVests WeaponTreatment Crafting HideoutManagement'.split(),
     '耐力 力量 活力 健康 压力抵抗 新陈代谢 免疫力 感知 智力 专注 魅力 手枪 左轮手枪 冲锋枪 突击步枪 霰弹枪 栓动步枪 轻机枪 重机枪 发射器 下挂榴弹 投掷 近战 精确射手步枪 瞄准训练 故障排除 外科手术 潜行 搜索 弹匣训练 轻甲 重甲 武器保养 制作 藏身处管理'.split()))
 BODY=dict(Head='头部',Chest='胸部',Stomach='腹部',LeftArm='左臂',RightArm='右臂',LeftLeg='左腿',RightLeg='右腿')
@@ -314,9 +345,9 @@ class Studio:
         return self.docs[f]
     def add(self,page,group,title,f,parts,lo=0,hi=100,typ='int',note='',options=None,virtual=None,tag=''):
         if isinstance(parts,str):parts=tuple(int(k) if k.isdigit() else k for k in parts.split('.'))
-        if f=='g':f=G;parts=('config',)+parts
-        elif f=='p':f=self.profile;parts=('characters','pmc')+parts
+        if f=='p':f=self.profile;parts=('characters','pmc')+parts
         elif '/' not in f:f=CFG+f+'.json'
+        if f.startswith(DB):return None
         try:val=get(self.doc(f),parts) if virtual is None else virtual
         except (KeyError,IndexError,TypeError):return None
         if isinstance(val,bool):typ='bool'
@@ -340,7 +371,7 @@ class Studio:
                 typ='float' if 'f' in args else 'int'
                 yield a(page,group,bits[1],f,bits[0],lo,hi,typ)
         def block(*args):return list(many(*args))
-        raid='战局规则';ai='AI 与首领';dl='死亡与保险';eco='交易与市场';work='藏身处任务';body='体能与成长';cl='时间与天气';loot='地图与物资'
+        raid='战局规则';ai='AI 与首领';dl='死亡与保险';eco='交易与市场';work='藏身处任务';cl='时间与天气';loot='地图与物资'
         for k,v in {'bossEnabled':'启用首领','scavWars':'Scav 内战','taggedAndCursed':'全场追杀玩家','randomWeather':'随机天气','randomTime':'随机时间'}.items():
             key=a(raid,'开局选项',v,'inraid','raidMenuSettings.'+k)
             if k=='bossEnabled':q('首领挑战',key,True);q('新手练习',key,False)
@@ -350,11 +381,10 @@ class Studio:
         for key in block(raid,'带出与任务标记','inraid','keepFiRSecureContainerOnDeath 死亡后安全箱保留搜刮标记|alwaysKeepFoundInRaidOnRaidEnd 结算保留战局内发现标记'):
             q('轻松搜刮',key,True)
         block(raid,'撤离声望','inraid','carExtractBaseStandingGain 载具撤离 0 5 f|coopExtractBaseStandingGain 合作撤离 0 5 f|scavExtractStandingGain Scav撤离 0 5 f')
-        ks=block(raid,'等待时间 · 秒','g','SavagePlayCooldown Scav冷却 0 86400|TimeBeforeDeploy 部署倒计时 1 120|TimeBeforeDeployLocal 本地部署倒计时 1 120')
-        for k,v in zip(ks,[60,3,3]):q('快速开局',k,v)
-        block(raid,'撤离判定','g','exp.match_end.survived_seconds_requirement 存活要求（秒） 0 7200|exp.match_end.survived_exp_requirement 经验要求 0 50000')
         block(loot,'弹匣与容器','location','minFillLooseMagazinePercent 散落弹匣最低填充率%|minFillStaticMagazinePercent 容器弹匣最低填充率%|magazineLootHasAmmoChancePercent 散落弹匣有弹概率%|staticMagazineLootHasAmmoChancePercent 容器弹匣有弹概率%|allowDuplicateItemsInStaticContainers 容器允许重复物品')
-        block(ai,'全局数量','g','MaxBotsAliveOnMap 同时存活上限 1 150|MaxBotsAliveOnMapPvE PvE同时存活上限 1 150')
+        for m,label in [('default','默认'),*MAPS.items()]:
+            a(ai,'按地图限制 AI 数量',label,'bot',('maxBotCap',m),0,150,tag='地图 AI 上限',
+              note='bot.json · 服务端地图上限，与原全局上限不同')
         block(ai,'PMC 生成','pmc','isUsec USEC占比%|looseWeaponInBackpackChancePercent 背包额外武器概率%|weaponHasEnhancementChancePercent 武器强化概率%|forceHealingItemsIntoSecure 医疗物品放入安全箱|useDifficultyOverride 覆盖PMC难度')
         a(ai,'PMC 生成','指定难度','pmc','difficulty',typ='enum',options=['AsOnline','Easy','Normal','Hard','Impossible'],note='需要同时开启「覆盖PMC难度」')
         for k,t in zip(['easy','normal','hard','impossible'],['简单','普通','困难','极难']):
@@ -365,19 +395,6 @@ class Studio:
             for name,title in [('looseLootMultiplier','散落战利品倍率'),('staticLootMultiplier','容器战利品倍率')]:
                 key=a(loot,mn,title,'location',name+'.'+m,0,12,'float',tag='物资倍率')
                 q('轻松搜刮',key,2)
-            f=mp(m)
-            for name,title in [('EscapeTimeLimit','战局时间'),('EscapeTimeLimitPVE','PvE 时间'),('EscapeTimeLimitCoop','合作时间')]:
-                key=a(loot,mn,title+'（分钟）',f,name,5,240,tag='战局分钟')
-                q('慢速探索',key,75)
-            for i,wave in enumerate(self.doc(f).get('BossLocationSpawn',[])):
-                role=wave.get('BossName','')
-                if role.startswith('boss') or role=='sectantPriest':
-                    key=a(ai,mn,BOSS.get(role,role)+' · 刷新率 %',f,('BossLocationSpawn',i,'BossChance'),0,100,'int',note='波次 '+str(i+1)+'  ·  '+str(wave.get('BossZone',''))[:45],tag='首领概率')
-                    if role in BOSS and role not in ('bossBoarSniper','bossZryachiy'):q('首领挑战',key,85)
-            for name,title in [('BotMax','AI 数量上限'),('BotMaxPvE','PvE 数量上限'),('MaxBotPerZone','区域数量上限')]:
-                a(ai,mn,title,f,name,0,150,tag='地图 AI 上限' if name!='MaxBotPerZone' else '')
-            for name,title in [('AccuracySpeed','瞄准速度'),('Scattering','弹道散布'),('GainSight','发现目标'),('VisibleDistance','可视距离')]:
-                a(ai,mn,title+'系数',f,'BotLocationModifier.'+name,0.05,10,'float')
         for k,n in zip('Headwear Earpiece FaceCover ArmorVest Eyewear TacticalVest PocketItems Backpack Holster FirstPrimaryWeapon SecondPrimaryWeapon Scabbard ArmBand Compass SecuredContainer'.split(),
             '头部装备 耳机 面罩 防弹衣 眼镜 弹挂 口袋物品 背包 手枪 主武器 副武器 近战武器 袖标 指南针 安全箱'.split()):
             key=a(dl,'死亡时丢失 · 关闭即保留','丢失'+n,'lostondeath','equipment.'+k,tag='丢失开关')
@@ -390,10 +407,7 @@ class Studio:
         for k,v in zip(ks,[120,604800,False,100]):q('省心保险',k,v)
         block(dl,'伤后恢复','health','healthMultipliers.blacked 部位损毁系数 0 1 f|healthMultipliers.death 死亡生命系数 0 1 f|save.health 保存健康状态')
         block(dl,'BTR 运输','btrdelivery','returnTimeOverrideSeconds 送达时间（秒，0默认） 0 604800')
-        ks=block(eco,'跳蚤市场','g','RagFair.enabled 开放市场|RagFair.minUserLevel 开放等级 1 79|RagFair.RagfairMinUserLevelByCategory 按类别限制等级|RagFair.isOnlyFoundInRaidAllowed 仅允许战局内发现物品|RagFair.offerDurationTimeInHour 挂单时长（小时） 1 720|RagFair.communityItemTax 物品税率%|RagFair.communityRequirementTax 需求税率%')
-        for k,v in zip(ks,[True,1,False,False]):q('自由交易',k,v)
         block(eco,'成交与费用','ragfair','sell.fees 收取费用|sell.chance.base 基础成交率%|sell.chance.sellMultiplier 成交倍率 0.01 20 f|dynamic.purchasesAreFoundInRaid 市场购买带搜刮标记')
-        for key in block(eco,'商人库存','g','TradingUnlimitedItems 商人无限库存|TradingUnsetPersonalLimitItems 取消个人限购'):q('自由交易',key,True)
         block(eco,'商人库存','trader','traderPriceMultiplier 商人价格倍率 0.01 25 f|purchasesAreFoundInRaid 商人购买带搜刮标记|updateTimeDefault 默认补货间隔（秒） 60 86400')
         for i,t in enumerate(self.doc(CFG+'trader.json')['updateTime']):
             self.pairs.append([a(eco,'商人补货间隔 · 秒',t['_name'].capitalize()+' '+title,'trader',('updateTime',i,'seconds',part),30,604800) for part,title in [('min','最短'),('max','最长')]])
@@ -406,12 +420,6 @@ class Studio:
             n={'Daily':'每日任务','Weekly':'每周任务','Daily_Savage':'Scav 日常'}.get(t['name'],t['name'])
             for k,label,lo,hi in [('resetTime','刷新间隔（秒）',600,2592000),('numQuests','任务数量',1,15),('minPlayerLevel','最低等级',1,79)]:
                 a(work,n,label,'quest',('repeatableQuests',i,k),lo,hi)
-        ks=block(body,'技能与经验','g','SkillsSettings.SkillProgressRate 技能成长倍率 0 50 f|SkillsSettings.WeaponSkillProgressRate 武器成长倍率 0 50 f|exp.match_end.survivedMult 存活经验倍率 0 50 f|exp.match_end.killedMult 死亡经验倍率 0 50 f|exp.match_end.runnerMult 快速撤离倍率 0 50 f|exp.kill.pmcHeadShotMult PMC爆头倍率 0 50 f|exp.kill.botHeadShotMult AI爆头倍率 0 50 f|exp.match_end.survived_exp_reward 存活奖励经验 0 999999')
-        for k,v in zip(ks,[3,4,3,1.5]):q('加速成长',k,v)
-        ks=block(body,'耐力','g','Stamina.Capacity 体力上限 5 3000 f|Stamina.BaseRestorationRate 恢复速度 0.1 100 f|Stamina.SprintDrainRate 冲刺消耗 0 100 f|Stamina.HandsCapacity 手臂耐力 5 3000 f|Stamina.HandsRestoration 手臂恢复 0.1 100 f|Stamina.AimDrainRate 瞄准消耗 0 50 f|Stamina.JumpConsumption 跳跃消耗 0 100 f|Stamina.FallDamageMultiplier 摔落伤害倍率 0 50 f')
-        for k,v in zip(ks,[200,9,2,150,4]):q('慢速探索',k,v)
-        for k,n in [('Base','基础'),('Sprint','奔跑'),('Walk','行走'),('WalkSpeed','移速')]:
-            self.pairs.append([a(body,'负重区间',n+t,'g','Stamina.'+k+'OverweightLimits.'+dim,1,500,'float')for t,dim in [('起点','x'),('上限','y')]])
         q('慢速探索',a(cl,'时间流速','游戏时间倍率','weather','acceleration',1,60),2)
         block(cl,'天气变化','weather','weather.keepWeatherChance 延续天气概率%|weather.cloudChangeRate 云层变化率 0 10 f|weather.temperature.variation 温度浮动 0 35')
         for season,name in [('default','常规天气权重'),('WINTER','冬季天气权重')]:
@@ -1017,6 +1025,8 @@ def dispatch(o):
     req(not who or profile(who),'角色标识无效。')
     if cmd=='recover':
         hist.recover();return {}
+    if cmd=='restore_database':
+        hist.restore_database();return {}
     if cmd=='undo':
         side=o['side'];req(side=='rules' or (side==who and profile(who)),'还原目标无效。')
         hist.undo(side,o['whole']);return {}
@@ -1025,6 +1035,9 @@ def dispatch(o):
     s=Studio(ROOT,who)
     if cmd=='load':
         result=s.result();result['history']=hist.report(s.who)
+        result['databaseFiles']=sorted(hist.database_files)
+        if hist.database_files:
+            s.notices.insert(0,'旧版曾修改受校验的数据库。请在「历史与还原」选择「仅还原数据库」后再启动服务端。')
         if hist.damaged:s.notices.append(f'检测到 {hist.damaged} 个异常批次，已跳过显示。请检查 Tuner/history。')
         result['warning']=' '.join(s.notices[:3])
         return result

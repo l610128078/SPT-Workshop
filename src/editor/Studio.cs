@@ -30,7 +30,7 @@ namespace Harbor
  public class Diff {public string name,old,@new,file;}
  public class Entry {public string side,when,info;public int files,count;}
  public class Data {
-    public bool pending,character; public int count,stacks,mailed,removed;
+    public string[] databaseFiles; public bool pending,character; public int count,stacks,mailed,removed;
     public string fp,who,stash,digest,error,warning;
     public Dictionary<string,string> users;
     public Dictionary<string,Dictionary<string,string>> presets;
@@ -166,11 +166,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","体能与成长","时间与天气","历史与还原"};
-        string[] glyphs={"\uE734","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE95E","\uE823","\uE81C"};
+        string[] sections={"快捷方案","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
+        string[] glyphs={"\uE734","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==1||i==9||i==17)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==1||i==9||i==16)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -204,7 +204,7 @@ namespace Harbor
     void Set(Data data){
         stale=false;d=data;ResetOrders();fields=(d.fields??new Field[0]).ToDictionary(x=>x.id);
         suppressed=true;Users.ItemsSource=d.users==null?null:d.users.Select(x=>new ProfileOption{Key=x.Key,Value=x.Value}).ToList();Users.SelectedValue=d.who;suppressed=false;
-        if(d.pending)page="历史与还原";
+        if(d.pending || (d.databaseFiles!=null && d.databaseFiles.Length>0))page="历史与还原";
         Page(page);Status();if(!String.IsNullOrEmpty(d.warning))Info(d.warning);
     }
     string[] Tags(){return fields.Values.Where(f=>f.page==page&&!String.IsNullOrEmpty(f.tag)).Select(f=>f.tag).Distinct().ToArray();}
@@ -328,7 +328,7 @@ namespace Harbor
         top.Children.Add(Label("本地规则  ·  "+d.fields.Count(f=>!f.id.StartsWith("p/"))+" 项","自定义方案只保存待应用的服务端设置，不包含角色和物品。"));
         Body.Children.Add(Card(top,16));
         Head("快捷方案");
-        var desc=new Dictionary<string,string>{{"轻松搜刮","散落和容器物资翻倍，保留搜刮标记"},{"新手练习","降低 AI 数量与难度，关闭首领"},{"首领挑战","开启首领，提高常规首领刷新率"},{"快速开局","缩短部署倒计时和 Scav 冷却"},{"慢速探索","延长战局，放慢时间并加强体能"},{"保留装备","关闭死亡时的装备和任务物品丢失"},{"省心保险","提高返还率，缩短保险返还时间"},{"自由交易","降低市场等级门槛，放宽商人限购"},{"极速建造","建造与制作时间调到 30 秒"},{"加速成长","提高技能与战局经验倍率"},{"晴日出击","只保留晴天天气权重"},{"恢复状态","补满当前角色的水分、能量与生命值"}};
+        var desc=new Dictionary<string,string>{{"轻松搜刮","散落和容器物资翻倍，保留搜刮标记"},{"新手练习","降低 AI 数量与难度，关闭首领"},{"首领挑战","开启战局中的首领选项"},{"慢速探索","将游戏时间倍率调至 2"},{"保留装备","关闭死亡时的装备和任务物品丢失"},{"省心保险","提高返还率，缩短保险返还时间"},{"极速建造","建造与制作时间调到 30 秒"},{"晴日出击","只保留晴天天气权重"},{"恢复状态","补满当前角色的水分、能量与生命值"}};
         var grid=new UniformGrid{Columns=3,Margin=new Thickness(0,0,-10,0)};
         int num=0;
         foreach(var kv in d.presets){
@@ -343,7 +343,7 @@ namespace Harbor
             v.Children.Add(help);b.Content=v;grid.Children.Add(b);
         }
         Body.Children.Add(grid);
-        AddHelp("效果受 SPT 与已安装模组影响。这里只修改本机离线数据，不需要保持工坊运行。");
+        AddHelp("SPT 启动时会校验数据库。工坊仅编辑角色和 configs 配置，旧版数据库修改可在「历史与还原」中单独撤销。");
     }
     void SavePlan(){
         var values=draft.Where(k=>!k.Key.StartsWith("p/")).ToDictionary(k=>k.Key,k=>k.Value);
@@ -386,7 +386,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.5";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.5.1";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;
@@ -574,6 +574,13 @@ namespace Harbor
             AddHelp("检测到尚未完成的文件操作。请退出游戏、启动器和服务端，再在本页恢复。");
             Body.Children.Add(Btn("处理上次中断",()=>Undo("recovery",false),"Primary"));return;
         }
+        if(d.databaseFiles!=null && d.databaseFiles.Length>0){
+            var repair=new DockPanel();
+            Right(repair,Btn("仅还原数据库",()=>Undo("database",true),"Primary"));
+            repair.Children.Add(Label("修复 SPT 数据库校验失败","还原旧版修改的 "+d.databaseFiles.Length+" 个数据库文件，保留 configs 设置与角色进度。"));
+            Body.Children.Add(Card(repair));
+            AddHelp(String.Join("  ·  ",d.databaseFiles));
+        }
         foreach(string n in new[]{"服务端","角色"}){
             var r=new DockPanel();bool server=n=="服务端";int count=d.history.Count(x=>x.side==n);string target=server?"rules":d.who;
             if(server){
@@ -590,11 +597,11 @@ namespace Harbor
     }
     async void Undo(string side,bool whole){
         if(PendingCount>0){Info("请先处理修改和邮件草稿。");return;}
-        string desc=side=="recovery"?"处理上次中断操作":side=="rules"?(whole?"还原本工具对服务端的全部改动":"撤销最近一次服务端修改"):"撤销当前角色最近一次工坊修改";
+        string desc=side=="database"?"仅撤销旧版工坊的数据库修改，保留配置和角色进度":side=="recovery"?"处理上次中断操作":side=="rules"?(whole?"还原本工具对服务端的全部改动":"撤销最近一次服务端修改"):"撤销当前角色最近一次工坊修改";
         if(!Ask("确认"+desc+"？\n\n请先退出游戏、启动器和服务端。遇到外部改动时会停止写入。"))return;
         Wait(true,"正在核对并还原");
         try{
-            await Task.Run(()=>Call(new{cmd=side=="recovery"?"recover":"undo",who=d.who??"",side,whole},true,null,side=="recovery"));
+            await Task.Run(()=>Call(new{cmd=side=="database"?"restore_database":side=="recovery"?"recover":"undo",who=d.who??"",side,whole},true,null,side=="recovery"));
         }catch(Exception ex){Wait(false);Fail(ex);if(File.Exists(baseDir+"\\pending.json"))Load("");return;}
         Wait(false);Load(d.who??"","已完成操作。");
     }

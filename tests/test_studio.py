@@ -32,7 +32,8 @@ def refused(func,message):
     try:func()
     except (ValueError,PermissionError):ok(True,message);return
     raise AssertionError(message)
-ok(len(s.fields)>400,'version-specific live schema (read-only)')
+ok({'weather/acceleration','pmc/difficulty','bot/maxBotCap.default'}<=s.fields.keys(),'version-specific config schema')
+ok(not any(s.links[k][0].startswith(DB) for k in s.fields),'database excluded from edits')
 ok(len(s.goods)>5000 and all((x['id']in s.goods)==(not x['reason']) for x in s.catalog),'offline item catalog')
 ok(s.levels[:3]==[0,1000,4017],'level experience thresholds')
 for name,values in s.presets.items():
