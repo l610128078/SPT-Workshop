@@ -4,7 +4,7 @@ $root=Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 $net=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
 $csc=Join-Path $net 'csc.exe'
-$common=@('/nologo','/platform:x64','/optimize+','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','src\Version.cs','src\Engine.cs','src\Import.cs','src\Saves.cs')
+$common=@('/nologo','/platform:x64','/optimize+','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','src\Version.cs','src\Engine.cs','src\Import.cs','src\Archives.cs','src\Saves.cs')
 if($Test) {
     & $csc /define:TEST /out:checks\Tests.exe @common src\Test.cs
     if($LASTEXITCODE){throw 'Tests did not compile'}

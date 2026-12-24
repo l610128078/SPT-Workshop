@@ -193,7 +193,7 @@
        </Viewbox>
        <TextBlock Name="EmptyTitle" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center"/>
        <TextBlock Name="EmptyNote" Margin="0,10,0,0" Style="{StaticResource Note}" TextAlignment="Center" HorizontalAlignment="Center"/>
-       <Button Name="Pick" Style="{StaticResource Quiet}" Margin="0,12,0,0" Foreground="{StaticResource Mint}" HorizontalAlignment="Center" Content="选择 ZIP 或 DLL   →"/>
+       <Button Name="Pick" Style="{StaticResource Quiet}" Margin="0,12,0,0" Foreground="{StaticResource Mint}" HorizontalAlignment="Center" Content="选择 ZIP、RAR、7z 或 DLL   →"/>
       </StackPanel>
      </Border>
     </Grid>

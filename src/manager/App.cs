@@ -267,7 +267,7 @@ namespace Harbor
             bool clear=all.Count==0;
             bool noManual=filter==4 && outside.Count==0;
             T("EmptyTitle").Text=noManual?"没有未接管的模组":clear?(page==0?"拖入你的第一个模组":"这里还没有归档模组"):"没有匹配的模组";
-            T("EmptyNote").Text=noManual?@"检查 SPT_Runtime\user\mods 和 BepInEx\plugins 后按 F5 刷新。":clear?(page==0?"支持 ZIP、文件夹和 DLL。导入后默认停用，启用时才写入游戏目录。":"停用后可将模组移到这里，随时可以取回。"):"试试其他关键词，或切换到「全部」。";
+            T("EmptyNote").Text=noManual?@"检查 SPT_Runtime\user\mods 和 BepInEx\plugins 后按 F5 刷新。":clear?(page==0?"支持 ZIP、RAR、7z、文件夹和 DLL。导入后默认停用，启用时才写入游戏目录。":"停用后可将模组移到这里，随时可以取回。"):"试试其他关键词，或切换到「全部」。";
             Show("Pick",page==0 && clear && !noManual);
             Find<ScrollViewer>("ListScroll").ScrollToTop();
         }
@@ -368,7 +368,7 @@ namespace Harbor
         }
         void Pick()
         {
-            var d=new Dialog{Title="导入 SPT 模组",Multiselect=true,Filter="模组文件 (*.zip, *.dll)|*.zip;*.dll|ZIP 压缩包|*.zip|插件 DLL|*.dll"};
+            var d=new Dialog{Title="导入 SPT 模组",Multiselect=true,Filter="模组文件 (*.zip, *.rar, *.7z, *.dll)|*.zip;*.rar;*.7z;*.dll|压缩包|*.zip;*.rar;*.7z|插件 DLL|*.dll"};
             if(d.ShowDialog(w)==true)Import(d.FileNames);
         }
         void PickDir()

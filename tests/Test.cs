@@ -17,6 +17,43 @@ namespace Harbor
             }
             return path;
         }
+        // Small solid archives generated with RAR 7.30 and 7-Zip 26.06.
+        // The files named .dll contain only the text server-test and client-test.
+        static void TestArchives(Engine e,string temp,string game,Func<string[]> tree,string[] baseline){
+            var fixtures=new Dictionary<string,string>{
+                {"dual.rar","UmFyIRoHAQAJ78hvCwEFBwQGAQGAgIAA9JRXxDUCAwugAASJAKSDAqP+zQaAHQEXQmVwSW5FeC9jb25maWcvUmFpbi5jZmcKAxOQGy1rHvsbDMGGHSVUMvozyJocAcaThICSh747/VAmP+o9tTQRPNZAwG/1T0YCAwuIAASLAKSDAkO87dDAHQEoU1BUX1J1bnRpbWUvdXNlci9tb2RzL1JhaW4vU2VydmVyTW9kLmRsbAoDE5AbLWse+xsMQxwFa9+mBMA4GoEYOAIDC4cABIsApIMCwQ7xisAdARpCZXBJbkV4L3BsdWdpbnMv6Zuq6IqxLmRsbAoDE5AbLWse+xsMRRsE32FJeF6SMNgyAgMLAAEA7YMBwAABGlNQVF9SdW50aW1lL3VzZXIvbW9kcy9SYWluCgMTkBsta1WP1wvJJbMhLQIDCwABAO2DAcAAARVTUFRfUnVudGltZS91c2VyL21vZHMKAxOQGy1rVY/XC3JR6ucmAgMLAAEA7YMBwAABDkJlcEluRXgvY29uZmlnCgMTkBstax77GwyonHRrJwIDCwABAO2DAcAAAQ9CZXBJbkV4L3BsdWdpbnMKAxOQGy1rHvsbDLDJ4uYoAgMLAAEA7YMBwAABEFNQVF9SdW50aW1lL3VzZXIKAxOQGy1rVY/XC7l9zMEfAgMLAAEA7YMBwAABB0JlcEluRXgKAxOQGy1rVY/XCwvYHucjAgMLAAEA7YMBwAABC1NQVF9SdW50aW1lCgMTkBsta1WP1wsdd1ZRAwUEAA=="},
+                {"dual.7z","N3q8ryccAATAfSSoBAEAAAAAAAAiAAAAAAAAAJxnD5QBAB5zZXR0aW5nPTFjbGllbnQtdGVzdHNlcnZlci10ZXN0AAAAgTMHrg/QPBb8nz9HQQcKvruEq6uj1gH3N3xjfKOQdSZoyDLR3mC2J6hkAAxzrNTMGmouht4KSBmP59Fr0gwrxC/61FmLNLS3pPP1DYFxWX59GWTUPlH3SxLsWIQb831bFklGlXgJTllSwH4NjnBQQR4nq94z1pQS4XY8pIZqtDroPY+Z12GvCKkr5+f+opLm95jbcdIz7jgh5nSGwYamB2yS48IesshV1SfPeRDxD9ioI4sqQ0bliOXyEIwiyqxiZqY13nF23SifCRhpc3R2/NTyUHH1Npzyy5yXzAAAABcGIwEJgOEABwsBAAEjAwEBBV0AEAAADIJeCgEZV3FjAAA="},
+                {"locked.rar","UmFyIRoHAQAzkrXlCgEFBgAFAQGAgABCOep/ZgIDPKAABIkApIMCo+RtVYADARdCZXBJbkV4L2NvbmZpZy9SYWluLmNmZzABAAMPFbWLWP3L8ZZ/lvmZ8KMgSFtoxQpzUhsD+nlkpJJm1Pt7QEbITRpAFrt+wSwKAxOQGy1rHvsbDPLmGjw6cfCb/vxwtd2fyY5lJm+IxyFUeCO4dGQusxuDTb6UdWkCAzygAASLAKSDAs4clnGAAwEaQmVwSW5FeC9wbHVnaW5zL+mbquiKsS5kbGwwAQADDxW1i1j9y/GWf5b5mfCjIEhYpqXEzGCvxqdNNAsBrZPOe0BGyE0aQBa7fsEsCgMTkBstax77GwyOXLEK6dMHX3OGGn3p8LVvdzgy9Fg/mliU8Ix4glTj8KVvW5EmAgMLAAEA7YMBgAABDkJlcEluRXgvY29uZmlnCgMTkBstax77GwzharVzJwIDCwABAO2DAYAAAQ9CZXBJbkV4L3BsdWdpbnMKAxOQGy1rHvsbDH5eggsfAgMLAAEA7YMBgAABB0JlcEluRXgKAxOQGy1rVY/XCx13VlEDBQQA"},
+                {"locked.7z","N3q8ryccAASnF7Uu1wAAAAAAAAAiAAAAAAAAAKwxzDaOMpOCOpdWiz3VIhARmZSkDIpi8QsF/PEkpmfC5b5qfgAAgTMHrg/QDrA8nzkQnJ+m1TPasi6w5vLyAWP90xW3SdbbsuF4IjgE1BM8CdQMn8Gb8PGw2YRX/VA958G5UYSCHQWG79dke70FPgEaNkGD+K2cI5dMKeK4gTIlqv5iqszec8K+rQOw3JTHezZh1VtaNNz7QCI8N/7AnP7Q2W+mJkeiDUiweRqZuHcQTYTc6Cm2GQB3LrYuDNEFP6iGp9n/scsBn1Q6erXXYYfdwkKx8XQBYOAAABcGIAEJgLcABwsBAAEjAwEBBV0AEAAADIFCCgG35cLwAAA="},
+                {"simple.7z","N3q8ryccAASqldo4DgAAAAAAAABiAAAAAAAAAAI6FXgBAAlzdGFuZGFsb25lAAEEBgABCQ4ABwsBAAEhIQEADAoACAoBQFeZVwAABQEZDAAAAAAAAAAAAAAAABEXAFMAaQBtAHAAbABlAC4AZABsAGwAAAAZBAAAAAAUCgEAtaitN6mT3QEVBgEAIICkgQAA"},
+                {"blocked.rar","UmFyIRoHAQAzkrXlCgEFBgAFAQGAgABGMNcAKAIDC4oABIoApIMCQFeZV4AAAQpTaW1wbGUuZGxsCgMTkBsta7VGDBdzdGFuZGFsb25lHCVYtykCAwuCAASCAKSDAh8oqmeAAAELQmxvY2tlZC5leGUKAxOQGy1rZ1mGF25vHXdWUQMFBAA="},
+            };
+            foreach(var pair in fixtures)File.WriteAllBytes(Path.Combine(temp,pair.Key),Convert.FromBase64String(pair.Value));
+            foreach(string name in new[]{"dual.rar","dual.7z"}){
+                string path=Path.Combine(temp,name);
+                var p=e.Import(path);
+                ok(p.Count==3 && p.Parts.Count==3 && !e.Inspect(p).Active && baseline.SequenceEqual(tree()),name+" mixed import stays disabled");
+                e.Change(new[]{p.Id},true);
+                ok(File.ReadAllText(game+@"\BepInEx\plugins\雪花.dll")=="client-test" &&
+                   File.ReadAllText(game+@"\SPT_Runtime\user\mods\Rain\ServerMod.dll")=="server-test" &&
+                   File.ReadAllText(game+@"\BepInEx\config\Rain.cfg")=="setting=1",name+" solid Unicode archive bytes");
+                e.Change(new[]{p.Id},false);
+                e.Retire(p.Id,true);
+                ok(baseline.SequenceEqual(tree()),name+" disable and archive");
+                var bad=File.ReadAllBytes(path);
+                File.WriteAllBytes(path,bad.Take(bad.Length/2).ToArray());
+                no(()=>e.Import(path),name+" truncated archive");
+            }
+            foreach(string name in new[]{"locked.rar","locked.7z","blocked.rar"})
+                no(()=>e.Import(Path.Combine(temp,name),"client"),name+" refused");
+            string simple=Path.Combine(temp,"simple.7z");
+            bool chose=false;
+            try{e.Import(simple);}catch(ChooseSide){chose=true;}
+            ok(chose,"7z manual side prompt");
+            var single=e.Import(simple,"client");
+            e.Retire(single.Id,true);
+            ok(!e.Scan().Any() && baseline.SequenceEqual(tree()) && !Directory.EnumerateFileSystemEntries(Path.Combine(e.Home,"Inbox")).Any(),"archive cleanup");
+        }
         public static void Main(){
             var here=AppDomain.CurrentDomain.BaseDirectory;
             var temp=Fs.Safe(here,"test-"+Fs.Id().Substring(0,8));
@@ -30,6 +67,7 @@ namespace Harbor
             var e=new Engine(h,g);e.Ready();
             Func<string[]> tree=()=>Directory.GetFiles(g,"*",SearchOption.AllDirectories).OrderBy(x=>x).Select(x=>x+":"+Fs.Digest(x)).ToArray();
             var baseline=tree();
+            TestArchives(e,temp,g,tree,baseline);
             string path1=zip(temp+"\\Dual.zip","root/SPT_Runtime/user/mods/Storm/A.dll","root/BepInEx/plugins/Snow.dll","root/BepInEx/config/Test.cfg","readme.md");
             var p=e.Import(path1);
             var ids=new[]{p.Id};

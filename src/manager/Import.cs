@@ -167,7 +167,9 @@ namespace Harbor
                 AddInput(files,Path.GetFileName(path),new FileInfo(path).Length,()=>File.OpenRead(path));
                 return Install(titleFile,files,manualSide);
             }
-            Fs.Check(Fs.CI.Equals(ext,".zip"),"请选择 ZIP、已解压的模组文件夹或 DLL。7z / RAR 请先自行解压。");
+            if(Fs.CI.Equals(ext,".rar") || Fs.CI.Equals(ext,".7z"))
+                return ImportArchive(path,titleFile,manualSide,Fs.CI.Equals(ext,".rar"));
+            Fs.Check(Fs.CI.Equals(ext,".zip"),"请选择 ZIP、RAR、7z、已解压的模组文件夹或 DLL。");
             using(var zip=ZipFile.OpenRead(path)){
                 Fs.Check(zip.Entries.Count<=20000,"压缩包条目过多");
                 foreach(var e in zip.Entries){
@@ -181,7 +183,7 @@ namespace Harbor
                 return Install(titleFile,files,manualSide);
             }
         }
-        Pack Install(string title,List<InputFile> files,string manualSide)
+        Pack Install(string title,List<InputFile> files,string manualSide,Action<string> extract=null)
         {
             Fs.Name(title);
             Fs.Check(files.Any(f=>Fs.CI.Equals(Path.GetExtension(f.Path),".dll")),"没有找到 DLL。此版只接受含 DLL 的 SPT 5 模组，请检查版本。");
@@ -241,6 +243,8 @@ namespace Harbor
             Fs.Guard(stage);Fs.Check(!Fs.Exists(stage),"导入目录已存在");
             Directory.CreateDirectory(stage);
             try{
+                if(extract!=null)extract(stage);
+                else{
                 byte[] buf=new byte[131072];
                 foreach(var f in files.Where(f=>f.Dest!=null)){
                     string dest=Fs.Safe(stage,"payload\\"+f.Dest);
@@ -250,6 +254,7 @@ namespace Harbor
                         while((n=input.Read(buf,0,buf.Length))>0){size+=n;Fs.Check(size<=f.Size,"解压数据超出声明长度。");output.Write(buf,0,n);}
                         Fs.Check(size==f.Size,"文件内容不完整："+f.Path);
                     }
+                }
                 }
                 foreach(var u in p.Parts)u.Key=Fs.Identity(Fs.Safe(stage,"payload\\"+u.Relative));
                 Fs.Write(Path.Combine(stage,"manifest.json"),p);

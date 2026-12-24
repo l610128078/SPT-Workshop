@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $ui,$runtime | Out-Null
 & $csc /nologo /target:winexe /out:"$runtime\SPT.Server.exe" src\Fake.cs
 if ($LASTEXITCODE){throw 'Fixture compilation failed'}
 Copy-Item -LiteralPath "$runtime\SPT.Server.exe" -Destination "$runtime\SPT.Launcher.exe"
-& $csc /nologo /target:winexe /define:SMOKE,TEST /main:Harbor.UiSmoke /platform:x64 /out:"$ui\Check.exe" /resource:src\Main.xaml,Main.xaml /resource:Tuner\src\Studio.xaml,Studio.xaml /r:System.Xaml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll @refs src\Engine.cs src\Import.cs src\Saves.cs src\Install.cs src\App.cs Tuner\src\Studio.cs src\Smoke.cs
+& $csc /nologo /target:winexe /define:SMOKE,TEST /main:Harbor.UiSmoke /platform:x64 /out:"$ui\Check.exe" /resource:src\Main.xaml,Main.xaml /resource:Tuner\src\Studio.xaml,Studio.xaml /r:System.Xaml.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll @refs src\Engine.cs src\Import.cs src\Archives.cs src\Saves.cs src\Install.cs src\App.cs Tuner\src\Studio.cs src\Smoke.cs
 if($LASTEXITCODE){throw 'UI test compilation failed'}
 $process=Start-Process -FilePath "$ui\Check.exe" -WindowStyle Hidden -PassThru
 if(!$process.WaitForExit(18000)){throw 'Mock test timed out'}
