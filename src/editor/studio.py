@@ -629,6 +629,33 @@ class Studio:
                 field=a('商人关系',group,label,'p',('TradersInfo',tid,key),lo,hi,typ,note='可能由游戏按声望与等级重新计算' if key=='loyaltyLevel' else '')
                 if key=='unlocked':self.quick('开放常规交易',field,True)
                 if key=='loyaltyLevel' or (key=='standing' and field and float(self.fields[field]['value'])<2):self.quick('提升商人关系',field,hi if key=='loyaltyLevel' else 2)
+    def template_fields(self,tid):
+        req(hasattr(self,'runtimeLinks') and RULEFILE in self.docs,'请启用新版 Optional 服务端扩展。')
+        req(tid in self.names and tid not in CURRENCY and re.fullmatch('[a-f0-9]{24}',tid),'不支持该模板。')
+        props=self.items[tid]['_props']
+        saved=self.doc(RULEFILE)['items'].get(tid,{})
+        fields=[]
+        for attr,title,lo,hi,typ in [
+            ('Weight','重量（kg）',0,1000,'float'),('Ergonomics','人机工效',-200,200,'float'),
+            ('RecoilForceUp','垂直后坐力',0,3000,'float'),('RecoilForceBack','水平后坐力',0,3000,'float'),
+            ('MaxDurability','最大耐久',1,10000,'float'),('MaxHpResource','医疗资源',1,10000,'int'),
+            ('Damage','弹药伤害',1,2000,'float'),('PenetrationPower','穿透力',0,200,'int'),
+            ('ArmorDamage','护甲伤害',0,1000,'float'),('BaseMalfunctionChance','基础故障率',0,1,'float'),
+            ('armorClass','防护等级',1,6,'int'),('StackMaxSize','堆叠上限',2,1000000,'int')]:
+            base=props.get(attr)
+            if type(base) not in (int,float) or not lo<=base<=hi:continue
+            current=saved.get(attr,base)
+            if attr in ('MaxDurability','MaxHpResource','StackMaxSize'):lo=max(base,current)
+            path=('items',tid,attr)
+            key='settings/' + '.'.join(path)
+            if key not in self.fields:
+                key=self.add('物品模板',self.names[tid],title,RULEFILE,path,lo,hi,typ,
+                             note=f'{attr} · 原版 {base}',virtual=current)
+            if key:
+                self.runtimeLinks[key]=path
+                fields.append(self.fields[key])
+        return fields
+
     def runtime_fields(self):
         self.runtimeLinks={}
         if not (self.rt/RULEFILE).is_file() or not (self.rt/RULEFILE).with_name('SPTWorkshop.Rules.dll').is_file():return
@@ -1303,6 +1330,7 @@ class Studio:
         if task is not None:
             req(not (values or cart or remove or mail),'任务请单独预览和应用。')
             cart=self.plan_task(task,edits[self.profile],changes)
+        for tid in {k.split('.')[1] for k in values if k.startswith('settings/items.') and k.count('.')==2}:self.template_fields(tid)
         for k,x in values.items():
             req(k in self.fields,'不适配的设置，请重读当前版本。')
             v=self.fields[k];typ=v['kind'];f,path=self.links[k]
@@ -1811,6 +1839,7 @@ def dispatch(o):
         if TC_KEY in s.fields:
             s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
         result=s.result()
+        result['runtime']=RULEFILE in s.docs and 'items' in s.docs[RULEFILE] and getattr(s,'indexed',False)
         result['progressNotes']=getattr(s,'progressNotes',[])
         result['passCost']=getattr(s,'passCost',-1)
         if getattr(s,'indexed',False):
@@ -1829,6 +1858,9 @@ def dispatch(o):
         if hist.damaged:s.notices.append(f'检测到 {hist.damaged} 个异常批次，已跳过显示。请检查 Tuner/history。')
         result['warning']=' '.join(s.notices[:3])
         return result
+    if cmd=='template':
+        req(s.fp==o['fp'],'物品配置已变化，请重读。')
+        return dict(fields=s.template_fields(o['id']))
     req(cmd in ('preview','apply'),'操作无效。')
     req(s.fp==o['fp'],'游戏文件已在外部发生变化。请重读数据后再修改。')
     plans,view=s.prepare(o.get('values',{}),o.get('cart',[]),o.get('remove'),o.get('mail'),o.get('task'))

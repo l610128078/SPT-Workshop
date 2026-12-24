@@ -36,6 +36,7 @@ namespace Harbor
  public class MaterialReport {public Need[] rows;public Finding[] issues;}
  public class QuestRow {public string id,title,trader,state;public int code;public bool paid,fixedTask;public string[] parents,children,conditions,rewards;}
  public class Data {
+    public bool runtime;
     public string[] progressNotes; public int passCost;
     public QuestRow[] tasks;
     public MaterialReport materials;
@@ -182,11 +183,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","波次与首领","空间扩展","历史与还原"};
-        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE7C8","\uE740","\uE81C"};
+        string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","波次与首领","空间扩展","物品模板","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE7C8","\uE740","\uE8A5","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==4||i==14||i==24)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==4||i==14||i==25)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -235,20 +236,20 @@ namespace Harbor
     void Page(string n){
         if(d==null)return;
         if(d.pending)n="历史与还原";
-        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="智能仓库"||page=="任务管理"||page=="技能专精"||page=="玩家 Scav"||page=="通行证与声望"||page=="物品目录"))
+        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="智能仓库"||page=="任务管理"||page=="技能专精"||page=="玩家 Scav"||page=="通行证与声望"||page=="物品模板"||page=="物品目录"))
             filters[page]=new ViewState{query=Search.Text,category=Groups.SelectedItem as string,index=current,changed=only};
         remember=true;
-        focusQuest=null;page=n;current=0;only=false;Info("");
+        templateId=null;focusQuest=null;page=n;current=0;only=false;Info("");
         foreach(var kv in menu){
             kv.Value.Foreground=Col(kv.Key==n?mint:"#BAC5C8");kv.Value.Background=Col(kv.Key==n?"#3D3326":"Transparent");
             kv.Value.FontWeight=kv.Key==n?FontWeights.Bold:FontWeights.Normal;
         }
         L("Heading").Text=n;
-        bool items=n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
+        bool items=n=="物品模板"||n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
         B("Only").Content=n=="智能仓库"?"只看缺料":"仅看改动";
         B("Batch").Content=n=="藏身处设施"?"一键满级":"批量设置";
-        V("Batch",!items && Tags().Length>0);V("Only",n!="任务管理"&&n!="智能概览"&&(!items||n=="仓库移除"));V("Pictures",items||n=="仓库管理");
+        V("Batch",!items && Tags().Length>0);V("Only",n!="任务管理"&&n!="智能概览"&&(!items||n=="仓库移除"));V("Pictures",n!="物品模板"&&items||n=="仓库管理");
         L("Placeholder").Text=n=="任务管理"?"搜索任务名称、ID 或商人":n=="智能仓库"?"搜索物品、任务、设施或模板 ID":(items||n=="智能概览")?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
         if(!special){
             suppressed=true;Search.Clear();
@@ -278,6 +279,7 @@ namespace Harbor
         V("Placeholder",Search.Text.Length==0);F<ScrollViewer>("Scroll").ScrollToTop();
         B("Only").Foreground=Col(only?mint:secondary);
         if(page=="快捷方案")Presets();
+        else if(page=="物品模板")TemplateList();
         else if(page=="任务管理")QuestList();
         else if(page=="智能仓库")Materials();
         else if(page=="智能概览")Report();
@@ -488,6 +490,39 @@ namespace Harbor
             Body.Children.Add(Card(line));
         }
     }
+    string templateId;
+    async void OpenTemplate(Item item){
+        Wait(true,"正在核对物品模板");
+        try{
+            var info=await Task.Run(()=>Call(new{cmd="template",who=d.who,fp=d.fp,id=item.id}));
+            if(info.fields.Length==0){Info("此物品没有受支持的属性。");return;}
+            foreach(var f in info.fields)fields[f.id]=f;
+            templateId=item.id;Render();
+        }catch(Exception ex){Fail(ex);}finally{Wait(false);}
+    }
+    void TemplateList(){
+        L("Intro").Text="实验功能 · 仅在服务端内存生效，影响所有使用同款物品的角色";
+        V("Filter",templateId==null);
+        if(!d.runtime){AddHelp("请导入并启用本版 Optional 扩展后重读。升级前备份 settings.json，保留已有设置。");return;}
+        if(templateId!=null){
+            var back=new DockPanel();
+            Right(back,Btn("返回列表",()=>{templateId=null;Render();}));
+            back.Children.Add(Label(d.catalog.First(x=>x.id==templateId).name,templateId));
+            Body.Children.Add(Card(back));
+            AddHelp("调整后重启服务端。堆叠、医疗资源和最大耐久只允许提高，还原前先整理超出原版上限的物品。");
+            foreach(var field in fields.Values.Where(f=>f.page=="物品模板"&&f.id.StartsWith("settings/items."+templateId+".")))Row(field);
+            return;
+        }
+        var rows=d.catalog.Where(x=>x.cat!="货币" && x.cat!="仅供查询" && Matches(x.cat,x.id+" "+x.name+" "+x.keyword)).ToList();
+        total=rows.Count;if(current*pageSize>=total)current=0;
+        Head("可查询 "+total+" 种 · 按当前模板实际字段提供编辑项");
+        foreach(var item in rows.Skip(current*pageSize).Take(pageSize)){
+            var bar=new DockPanel();var selected=item;
+            Right(bar,Btn("属性",()=>OpenTemplate(selected)));
+            if(draft.Keys.Any(k=>k.StartsWith("settings/items."+item.id+".")))Right(bar,Txt("待应用",13,mint));
+            bar.Children.Add(Label(item.name,item.cat+" · "+item.id));Body.Children.Add(Card(bar));
+        }
+    }
     void Materials(){
         L("Intro").Text="当前存档的材料预留   ·   先分带勾需求，同等条件任务优先   ·   不含随身装备";
         var report=d.materials;
@@ -605,7 +640,7 @@ namespace Harbor
         AddHelp("SPT 启动时会校验数据库。工坊仅编辑角色、configs 和可选扩展设置，旧版数据库修改可在「历史与还原」中单独撤销。");
     }
     void SavePlan(){
-        var values=draft.Where(k=>!k.Key.StartsWith("p/")).ToDictionary(k=>k.Key,k=>k.Value);
+        var values=draft.Where(k=>!k.Key.StartsWith("p/")&&!k.Key.StartsWith("settings/")).ToDictionary(k=>k.Key,k=>k.Value);
         Fs.Check(values.Count>0,"请先调整服务端规则。角色数值和物品不写入方案。");
         var panel=new StackPanel();var dlg=Popup("保存自定义方案",panel);
         var name=new TextBox{Text="我的方案 "+DateTime.Now.ToString("MMdd-HHmmss"),Margin=new Thickness(0,12,0,16)};
@@ -645,7 +680,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.4.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/2.5.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

@@ -12,7 +12,7 @@ Project SemanticVersioning 'namespace SemanticVersioning; public class Version(s
 Project SPTarkov.DI 'namespace SPTarkov.DI.Annotations; public enum InjectionType { X } public class Injectable(InjectionType a,int b):Attribute { public int TypePriority{get;set;} }' '5.0.0'
 Project SPTarkov.Server.Core 'namespace SPTarkov.Server.Core.Models.Spt.Mod { public interface IModMetadata {} } namespace SPTarkov.Server.Core.DI {public interface IOnLoad { Task OnLoadAsync(CancellationToken t); }}' '5.0.0'
 $refs=(@('SemanticVersioning','SPTarkov.DI','SPTarkov.Server.Core')|ForEach-Object{"<ProjectReference Include='../$_/$_.csproj'/>"}) -join ''
-Project SPTWorkshop.Rules (Get-Content "$PSScriptRoot/Plugin.cs" -Raw) '2.4.0' $refs
+Project SPTWorkshop.Rules (Get-Content "$PSScriptRoot/Plugin.cs" -Raw) '2.5.0' $refs
 Project Check (Get-Content "$PSScriptRoot/Test.cs" -Raw) '1.0.0' "<ProjectReference Include='../SPTWorkshop.Rules/SPTWorkshop.Rules.csproj'/>" 'Exe'
 dotnet run --project "$work/Check" -c Release
 if($LASTEXITCODE){throw 'Rules contract test failed'}

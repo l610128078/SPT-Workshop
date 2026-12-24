@@ -13,7 +13,7 @@ public sealed class Metadata : IModMetadata {
     public string License { get; init; } = "MIT";
     public string Url { get; init; } = "https://github.com/l610128078/SPT-Workshop";
     public bool HasPrepatcher { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("2.4.0",false);
+    public SemanticVersioning.Version Version { get; init; } = new("2.5.0",false);
     public SemanticVersioning.Range SptVersion { get; init; } = new("5.0.0",false);
     public List<string> Contributors { get; init; } = new();
     public List<string> Incompatibilities { get; init; } = new();
@@ -52,6 +52,36 @@ public sealed class Rules(IServiceProvider services) : IOnLoad {
                     var prop=target.GetType().GetProperty(param.Name)!;
                     if(!prop.CanWrite|| (Nullable.GetUnderlyingType(prop.PropertyType)??prop.PropertyType)!=typeof(int))throw new InvalidDataException("Unsupported grid type");
                     edits.Add(()=>prop.SetValue(target,n));
+                }
+            }
+        }
+        if(settings.TryGetProperty("items",out var overrides)){
+            foreach(var row in overrides.EnumerateObject()){
+                var props=Get(byId[row.Name],"Properties");
+                foreach(var entry in row.Value.EnumerateObject()){
+                    var name=entry.Name=="armorClass"?"ArmorClass":entry.Name;
+                    (double min,double max)=name switch {
+                        "Weight" or "ArmorDamage" => (0,1000),
+                        "Ergonomics" => (-200,200),
+                        "RecoilForceUp" or "RecoilForceBack" => (0,3000),
+                        "MaxDurability" or "MaxHpResource" => (1,10000),
+                        "Damage" => (1,2000),
+                        "PenetrationPower" => (0,200),
+                        "BaseMalfunctionChance" => (0,1),
+                        "ArmorClass" => (1,6),
+                        "StackMaxSize" => (2,1000000),
+                        _=> throw new InvalidDataException("Unknown item property")
+                    };
+                    double n=entry.Value.GetDouble();
+                    double current=Convert.ToDouble(Get(props,name));
+                    if(!double.IsFinite(n)||n<min||n>max||((name is "MaxDurability" or "MaxHpResource" or "StackMaxSize")&&n<current))
+                        throw new InvalidDataException("Invalid value for "+name);
+                    var prop=props.GetType().GetProperty(name)!;
+                    var type=Nullable.GetUnderlyingType(prop.PropertyType)??prop.PropertyType;
+                    if(!prop.CanWrite||!(type==typeof(int)||type==typeof(double)||type==typeof(float))||
+                       (type==typeof(int)&&n!=Math.Truncate(n)))throw new InvalidDataException("Unsupported numeric field");
+                    var value=Convert.ChangeType(n,type);
+                    edits.Add(()=>prop.SetValue(props,value));
                 }
             }
         }
