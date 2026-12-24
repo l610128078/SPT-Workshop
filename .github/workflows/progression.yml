@@ -1,0 +1,49 @@
+name: Publish SPT Workshop v2.1.0
+on:
+  push:
+    branches: [publish/v2.1.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: l610128078/SPT-Workshop
+      GH_TOKEN: ${{ github.token }}
+      FILE: SPT-Workshop-v2.1.0-5.0.0-48982-Win64.zip
+      EXPECTED: 2554c49fa230d90a12145c4e855bd6a19002934022210bad3baf809c2f59baf3
+    steps:
+      - name: Verify tested Windows package
+        run: |
+          set -euo pipefail
+          gh run download 51677293579 -n SPT-Workshop-v2.1.0-Win64
+          echo "$EXPECTED  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and verify release
+        run: |
+          set -euo pipefail
+          cat >notes.md <<'NOTES'
+          适用于 SPT 5.0.0 / 48982，Windows 64 位。请下载下方 Win64.zip 运行包。
+
+          ### 修改器 → 通行证与声望
+          - 调整通用文件余额，恢复剩余额度并保留刷新时间。识别到唯一进行中的通行证和完整领取记录时，可按剩余奖励补足余额。奖励仍需进游戏领取。
+          - 修改 PvE 声望会将普通声望归零，同步存档中已有的展示字段，不发声望奖励。无法核对上限或模式时停用该项。
+          - 玩家 Scav 可独立调整昵称、等级、经验和当前健康状态。重新生成后，昵称及状态可能重置。
+          - 常规技能支持按筛选结果升至 51 级，排除 AI 技能和武器专精。PMC 和 Scav 均支持按筛选恢复健康。请在写入前核对预览。
+          - 已通过 Windows 模拟存档与窗口集成测试，尚未进行游戏内实测。
+
+          ### 升级
+
+          退出游戏、启动器、服务端和工坊，备份后将运行包内容合并到原工坊目录。保留原模组库、存档备份、Tuner/history 和 Tuner/state.json。
+
+          SHA-256（Win64.zip）
+
+          2554c49fa230d90a12145c4e855bd6a19002934022210bad3baf809c2f59baf3
+          NOTES
+          gh release create v2.1.0 "$FILE" --target 80ea3f2e64f7795fccf902c4ad8e4ffbcf6b97ca --title "SPT 工坊 v2.1.0 · 通行证、PvE 声望与玩家 Scav" --notes-file notes.md --latest
+          gh release view v2.1.0 --json url,isDraft,isPrerelease,tagName,targetCommitish
+          gh release download v2.1.0 -p "$FILE" -D verify
+          echo "$EXPECTED  verify/$FILE" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
