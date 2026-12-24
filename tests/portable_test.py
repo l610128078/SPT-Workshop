@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v1.7.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v1.7.1-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -155,6 +155,8 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     assert disk()==before and view['stacks']==2
     call('apply',digest=view['digest'],**request)
     pmc=json.loads(profile.read_bytes())['characters']['pmc']
+    tc=next(f for f in call('load',who=name)['fields'] if f['id']=='p/characters.pmc.TarCoinBalance')
+    assert tc['original']=='0' and tc['value']=='12345'
     assert pmc['TarCoinBalance']==12345 and 'currencyTotal' not in pmc['Inventory']
     assert [x['upd']['StackObjectsCount'] for x in pmc['Inventory']['items'][1:]]==[1000000,200000]
     call('undo',who=name,side=name,whole=False)

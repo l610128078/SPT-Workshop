@@ -166,6 +166,7 @@ namespace Harbor
             Click("Refresh",Reload);
             Click("SelectVisible",()=>SelectVisible(true));
             Click("ClearSelected",()=>SelectVisible(false));
+            Click("BatchAdopt",()=>Adopt(SelectedRows().Where(r=>r.Manual).ToArray()));
             Click("BatchOn",()=>BatchToggle(true));
             Click("BatchOff",()=>BatchToggle(false));
             Click("Import",Pick);Click("Pick",Pick);
@@ -273,13 +274,15 @@ namespace Harbor
             foreach(var row in all.Where(x=>(filter==0 || (filter==4?x.Manual:x.P.Category==cat)) &&
                 x.P.Title.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0))list.Children.Add(Item(row));
             UpdateSelection();
+            UpdateEmpty(list,all.Count==0);
+            Find<ScrollViewer>("ListScroll").ScrollToTop();
+        }
+        void UpdateEmpty(StackPanel list,bool clear){
             Show("ListScroll",list.Children.Count!=0);Show("Empty",list.Children.Count==0);
-            bool clear=all.Count==0;
             bool noManual=filter==4 && outside.Count==0;
             T("EmptyTitle").Text=noManual?"没有未接管的模组":clear?(page==0?"拖入你的第一个模组":"这里还没有归档模组"):"没有匹配的模组";
             T("EmptyNote").Text=noManual?@"检查 SPT_Runtime\user\mods 和 BepInEx\plugins 后按 F5 刷新。":clear?(page==0?"支持 ZIP、RAR、7z、文件夹和 DLL。导入后默认停用，启用时才写入游戏目录。":"停用后可将模组移到这里，随时可以取回。"):"试试其他关键词，或切换到「全部」。";
             Show("Pick",page==0 && clear && !noManual);
-            Find<ScrollViewer>("ListScroll").ScrollToTop();
         }
         Button ActionButton(string text,string style,Action fn)
         {
@@ -305,7 +308,7 @@ namespace Harbor
                 d.Children.Add(action);
             }
             d.Children.Add(ActionButton("详情","Quiet",()=>Details(row)));
-            if(page==0 && !row.Manual && !row.Blocked && row.Problem==null){
+            if(page==0 && !row.Blocked && row.Problem==null){
                 var check=new CheckBox{IsChecked=selected,VerticalAlignment=VerticalAlignment.Center,
                     Margin=new Thickness(0,0,14,0),ToolTip="选择「"+p.Title+"」"};
                 System.Windows.Automation.AutomationProperties.SetName(check,"选择 "+p.Title);
@@ -332,13 +335,47 @@ namespace Harbor
                 "\n\n加载位置\n"+Locations(p)+(row.Problem==null?"":"\n\n"+row.Problem)+"\n\n"+(row.Manual?e.Game:Path.Combine(page==1?e.Archive:e.Library,p.Id)),
                 "模组详情",MessageBoxButton.OK,MessageBoxImage.Information);
         }
-        void Adopt(Row row)
+        async void Adopt(params Row[] targets)
         {
-            e.Ready();
-            if(!Confirm("将「"+row.P.Title+"」交给工坊管理？\n\n"+Locations(row.P)+
-                "\n\n请确认以上项目属于这个模组。接管只登记位置，保留原文件和启用状态。之后停用（含全部停用）会将列出的文件或整个文件夹移回库中，独立配置保持原位。","接管手动安装的模组"))return;
-            if(filter==4)filter=0;
-            Work("正在核对已安装模组",()=>e.Adopt(row),"已接管「"+row.P.Title+"」，文件仍在原位，可直接停用或重新启用。");
+            if(busy || targets.Length==0)return;
+            try{
+                e.Ready();
+                string summary=targets.Length==1?"将「"+targets[0].P.Title+"」交给工坊管理？\n\n"+Locations(targets[0].P):
+                    "确认接管已选的 "+targets.Length+" 个手动模组？\n\n"+
+                    String.Join("\n",targets.Take(8).Select(r=>Locations(r.P)))+
+                    (targets.Length>8?"\n另有 "+(targets.Length-8)+" 个，请先核对勾选项。":"");
+                if(!Confirm(summary+"\n\n只登记位置，保留原文件和启用状态。之后停用（含全部停用）会将对应文件或整个文件夹移回库中，独立配置保持原位。","接管手动安装的模组"))return;
+                Busy(true,"",false);
+                try{await ApplyAdoptions(targets);}
+                finally{Busy(false);Status();}
+            }catch(Exception ex){Alert(Error(ex));}
+        }
+        async Task ApplyAdoptions(Row[] targets){
+            var scroll=Find<ScrollViewer>("ListScroll");
+            double offset=scroll.VerticalOffset;
+            var completed=new Dictionary<Row,Pack>();
+            Exception failure=null;
+            try{await Task.Run(()=>e.AdoptBatch(targets,completed));}
+            catch(Exception ex){failure=ex;}
+            var list=Find<StackPanel>("Rows");
+            var cards=list.Children.OfType<Border>().ToDictionary(b=>(Row)b.Tag);
+            foreach(var pair in completed){
+                var row=pair.Key;
+                outside.Remove(row);choices.Remove(row);
+                row.P=pair.Value;row.Manual=false;row.Active=true;
+                rows.Add(row);
+                Border card;if(!cards.TryGetValue(row,out card))continue;
+                if(filter==4)list.Children.Remove(card);
+                else ReplaceCard(card,row,false);
+            }
+            Subtitle();UpdateSelection();UpdateEmpty(list,rows.Count+outside.Count==0);
+            scroll.ScrollToVerticalOffset(offset);
+            if(failure!=null)throw new IOException("已接管 "+completed.Count+" / "+targets.Length+" 个。"+Error(failure));
+            Info("已接管 "+completed.Count+" 个模组，文件仍在原位，保持启用。");
+        }
+        void ReplaceCard(Border card,Row row,bool selected){
+            var updated=Item(row,selected);
+            var content=updated.Child;updated.Child=null;card.Child=content;
         }
         void Busy(bool yes,string caption="",bool overlay=true)
         {
@@ -373,14 +410,18 @@ namespace Harbor
         }
         void UpdateSelection(){
             var selected=SelectedRows();
-            Show("BatchBar",page==0 && filter!=4 && choices.Count>0);
+            Show("BatchBar",page==0 && choices.Count>0);
+            Show("BatchAdopt",choices.Keys.Any(r=>r.Manual));
+            bool managed=choices.Keys.Any(r=>!r.Manual);
+            Show("BatchOn",managed);Show("BatchOff",managed);
+            B("BatchAdopt").IsEnabled=selected.Any(r=>r.Manual);
             T("SelectionNote").Text="已选 "+selected.Length+" / "+choices.Count+" 个可操作模组";
-            B("BatchOn").IsEnabled=selected.Any(r=>!r.Active);
-            B("BatchOff").IsEnabled=selected.Any(r=>r.Active);
+            B("BatchOn").IsEnabled=selected.Any(r=>!r.Manual && !r.Active);
+            B("BatchOff").IsEnabled=selected.Any(r=>!r.Manual && r.Active);
             B("ClearSelected").IsEnabled=selected.Length>0;
             B("SelectVisible").IsEnabled=selected.Length<choices.Count;
         }
-        Row[] BatchTargets(bool enable){return SelectedRows().Where(r=>r.Active!=enable).ToArray();}
+        Row[] BatchTargets(bool enable){return SelectedRows().Where(r=>!r.Manual && r.Active!=enable).ToArray();}
         void BatchToggle(bool enable){
             var targets=BatchTargets(enable);
             if(targets.Length==0)return;
@@ -419,8 +460,7 @@ namespace Harbor
                 Border card;if(!cards.TryGetValue(row,out card))continue;
                 bool selected=choices.ContainsKey(row) && choices[row].IsChecked==true;
                 choices.Remove(row);
-                var updated=Item(row,selected);
-                var content=updated.Child;updated.Child=null;card.Child=content;
+                ReplaceCard(card,row,selected);
             }
             Subtitle();UpdateSelection();
             scroll.ScrollToVerticalOffset(offset);

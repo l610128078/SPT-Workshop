@@ -133,6 +133,31 @@ class History:
     def load(self,ident):
         req(re.fullmatch('[a-f0-9]{32}',ident),'记录编号无效')
         return js(read(self.tx/(ident+'.json')))
+    def original_tc(self,who,raw):
+        # New entries store the prior balance. For v1.7.0, replay only verified
+        # undo data in memory, never writing the reconstructed save to disk.
+        profile=PRO+who
+        try:
+            stack=self.index().get(who,[])
+            for i,ident in enumerate(stack):
+                entry=self.load(ident)
+                req(entry['id']==ident,'历史批次不匹配')
+                plan=entry['files'][profile]
+                if 'tcBefore' in plan:
+                    value=plan['tcBefore']
+                    return str(value) if type(value)==int and 0<=value<=2147483647 else None
+                if 'TarCoin (TC)' in entry['titles'].get(who,[]):
+                    for key in reversed(stack[i:]):
+                        record=self.load(key)
+                        req(record['id']==key,'历史批次不匹配')
+                        raw=self.convert(raw,record['files'][profile],True)
+                    value=js(raw)['characters']['pmc'].get('TarCoinBalance')
+                    if value is None:return '0'
+                    if type(value)==int and 0<=value<=2147483647:return str(value)
+                    return None
+        except (ValueError,KeyError,TypeError,OSError,AttributeError,IndexError):
+            return None
+
     def report(self,who):
         out=[];self.damaged=0;self.database_files=set()
         for side,stack in self.index().items():
@@ -270,6 +295,7 @@ TYPES=dict(Money='货币',KeyMechanical='钥匙',Keycard='门卡',Ammo='弹药',
     Stimulator='针剂',Drink='饮品',Food='食物',Electronics='电子产品',Battery='电池',BuildingMaterial='建材',HouseholdGoods='日用品',Jewelry='贵重品',
     Lubricant='润滑剂',Tool='工具',Info='情报',Other='杂物',BarterItem='交易物资',HeadSet='耳机',Hat='帽子',Mask='面罩',SimpleContainer='储物箱',
     MobContainer='便携容器',Flashlight='手电筒',Scope='瞄准镜',Magazine='弹匣',Silencer='消音器',ThrowWeap='投掷物')
+TC_KEY='p/characters.pmc.TarCoinBalance'
 CURRENCY={'5449016a4bdc2d6f028b456f':'卢布','5696686a4bdc2da3298b456a':'美元',
           '569668774bdc2da2298b4568':'欧元','5d235b4d86f7742e017bc88a':'GP 币'}
 TYPES.update(AmmoBox='盒装弹药',Armor='防弹衣',PlateCarrier='防弹胸挂',Helmet='头盔',Plates='插板',ChestRig='胸挂',Backpack='背包',
@@ -1046,6 +1072,7 @@ class Studio:
                 req(get(js(final),BAG)==[x for i,x in enumerate(get(after,BAG)) if i not in dropped],'物品删除预检失败。')
                 steps.append(delta);out=final
             plans[f]=dict(a=sha(raw),b=sha(out),steps=steps,undo=False)
+        if TC_KEY in parsed:plans[self.profile]['tcBefore']=int(self.fields[TC_KEY]['value'])
         return plans,dict(changes=changes,count=len(plans),stacks=sum(x['parentId']==self.inv['stash'] for x in additions),mailed=mailed,removed=len(dropped or ()),character=self.profile in plans)
     def result(self):
         return dict(users=self.users,who=self.who,fp=self.fp,fields=sorted(self.fields.values(),key=lambda v:v['group']!='货币余额'),catalog=getattr(self,'catalog',[]),
@@ -1098,6 +1125,8 @@ def dispatch(o):
     req(not hist.pending.exists(),'存在中断操作，请先回退。')
     s=Studio(ROOT,who)
     if cmd=='load':
+        if TC_KEY in s.fields:
+            s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
         result=s.result();result['history']=hist.report(s.who)
         result['databaseFiles']=sorted(hist.database_files)
         if hist.database_files:

@@ -38,6 +38,8 @@ namespace Harbor {
         OK(Fs.Identity(left)==before && Fs.Identity(right)==second && File.Exists(single),"unmanaged files survive emergency disable");
         var one=list.Single(r=>r.P.Category=="客户端");
         File.Move(single,single+".old");Put(single);
+        Refuse(()=>engine.AdoptBatch(new[]{pair,one},new System.Collections.Generic.Dictionary<Row,Pack>()),"stale batch refused");
+        OK(!engine.Scan().Any(),"stale manual selection registers nothing");
         Refuse(()=>engine.Adopt(one),"replaced manual DLL refused after scan");
         File.Move(left+@"\Server.dll",root+@"\oldServer.dll");
         Put(left+@"\Server.dll");

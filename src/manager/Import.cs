@@ -76,6 +76,10 @@ namespace Harbor
         }
         public List<Row> External(List<Row> rows,string selectedName=null)
         {
+            return ScanManual(rows,selectedName==null?null:new HashSet<string>(new[]{selectedName},Fs.CI));
+        }
+        List<Row> ScanManual(List<Row> rows,HashSet<string> names)
+        {
             var live=new HashSet<string>(rows.Where(r=>r.Active).SelectMany(r=>r.P.Parts).Select(Target),Fs.CI);
             var known=new HashSet<string>(rows.SelectMany(r=>r.P.Parts).Select(Target),Fs.CI);
             var found=new Dictionary<string,Row>(Fs.CI);
@@ -84,7 +88,7 @@ namespace Harbor
                 if(!Directory.Exists(root))continue;
                 foreach(var entry in new DirectoryInfo(root).EnumerateFileSystemInfos()){
                     string name=entry.Name,path=entry.FullName;
-                    if(selectedName!=null && !Fs.CI.Equals(selectedName,name))continue;
+                    if(names!=null && !names.Contains(name))continue;
                     if(live.Contains(path) || name.StartsWith("sptushonka",StringComparison.OrdinalIgnoreCase))continue;
                     bool folder=entry is DirectoryInfo;
                     if(!folder && !Fs.CI.Equals(Path.GetExtension(name),".dll"))continue;
@@ -120,16 +124,36 @@ namespace Harbor
         }
         public void Adopt(Row selected)
         {
+            AdoptBatch(new[]{selected},new Dictionary<Row,Pack>());
+        }
+        internal void AdoptBatch(Row[] targets,Dictionary<Row,Pack> completed)
+        {
             Ready();
-            Fs.Check(selected.Manual && selected.Problem==null,"请选择可接管的手动模组。");
+            Fs.Check(targets.Length>0 && targets.All(r=>r.Manual && !r.Blocked && r.Problem==null),"请选择可接管的手动模组。");
+            var names=new HashSet<string>(targets.Select(r=>r.P.Title),Fs.CI);
+            Fs.Check(names.Count==targets.Length,"重复选择了同一个模组。");
+            var current=ScanManual(Scan(),names).ToDictionary(r=>r.P.Title,Fs.CI);
+            // Validate the entire selection before writing the first manifest.
+            foreach(var selected in targets)CheckManual(selected,current);
+            foreach(var selected in targets){
+                var p=current[selected.P.Title].P;
+                RegisterManual(p);
+                completed.Add(selected,p);
+            }
+        }
+        static void CheckManual(Row selected,Dictionary<string,Row> current)
+        {
             var expected=selected.P;
-            var actual=External(Scan(),expected.Title).SingleOrDefault();
-            Fs.Check(actual!=null && actual.Problem==null && actual.P.Size==expected.Size && actual.P.Count==expected.Count
+            Row actual;
+            Fs.Check(current.TryGetValue(expected.Title,out actual) && actual.Problem==null
+                && actual.P.Size==expected.Size && actual.P.Count==expected.Count
                 && actual.PluginFiles.Count==selected.PluginFiles.Count && !actual.PluginFiles.Except(selected.PluginFiles).Any()
                 && actual.P.Parts.Count==expected.Parts.Count && actual.P.Parts.All(a=>expected.Parts.Any(b=>
                     Fs.CI.Equals(a.Relative,b.Relative) && a.Folder==b.Folder && a.Key==b.Key)),
-                "该模组已变化或已被接管。请刷新模组库后重新核对。");
-            var p=actual.P;
+                "「"+expected.Title+"」已变化或已被接管。请刷新模组库后重新核对。");
+        }
+        void RegisterManual(Pack p)
+        {
             p.Id=Fs.Id();p.Added=DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             var stage=Fs.Safe(Home,@"Inbox\"+p.Id);
             Fs.Guard(stage);Fs.Check(!Fs.Exists(stage),"暂存目录冲突");

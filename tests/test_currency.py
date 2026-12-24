@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src/editor'))
-from studio import Studio, CFG, DB, PRO, G, CURRENCY, store, js, transform
+from studio import History, Studio, CFG, DB, PRO, G, CURRENCY, store, js, transform
 
 RUB,USD,EUR,GP=CURRENCY
 TOTAL='p/characters.pmc.Inventory.currencyTotal.'
@@ -99,6 +99,29 @@ class CurrencyTest(unittest.TestCase):
             with self.assertRaises(ValueError):self.preview({TC:val})
         self.pmc['TarCoinBalance']=False
         self.assertNotIn(TC,self.load().fields)
+
+    def test_tc_history(self):
+        self.pmc['TarCoinBalance']=0
+        s=self.load()
+        history=History(self.rt,self.rt/'tool',lambda:None)
+        history.home.mkdir()
+        self.assertIsNone(history.original_tc(s.who,self.file.read_bytes()))
+        for amount in ('2147123417','99'):
+            s=Fixture(self.rt)
+            plans,_=s.prepare({TC:amount},[])
+            history.commit(plans,s.titles)
+            self.assertEqual(history.original_tc(s.who,self.file.read_bytes()),'0')
+            self.assertEqual(Fixture(self.rt).fields[TC]['value'],amount)
+        self.assertIsNone(history.original_tc('b'*24+'.json',self.file.read_bytes()))
+        ident=history.index()[s.who][0]
+        old=history.load(ident)
+        del old['files'][s.profile]['tcBefore']
+        store(history.tx/(ident+'.json'),old)
+        self.assertEqual(history.original_tc(s.who,self.file.read_bytes()),'0')
+        self.assertIsNone(history.original_tc(s.who,self.file.read_bytes()+b' '))
+        history.undo(s.who,True)
+        self.assertIsNone(history.original_tc(s.who,self.file.read_bytes()))
+        self.assertEqual(Fixture(self.rt).fields[TC]['value'],'0')
 
     def test_full_and_conflict(self):
         self.items[1]['location']['y']=2

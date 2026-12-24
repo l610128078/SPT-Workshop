@@ -61,7 +61,38 @@ namespace Harbor {
             SelectVisible(false);
             Fs.Check(SelectedRows().Length==0 && !B("BatchOn").IsEnabled,"clear selection");
             Find<TextBox>("Search").Clear();
-            w.Hide();
+            string plugins=Path.Combine(e.Game,@"BepInEx\plugins");
+            for(int i=0;i<16;i++)File.WriteAllText(Path.Combine(plugins,"Manual"+i.ToString("00")+".dll"),"fixture");
+            filter=4;Reload();w.UpdateLayout();
+            scroll.ScrollToVerticalOffset(260);w.UpdateLayout();
+            y=scroll.VerticalOffset;
+            cards=list.Children.OfType<Border>().ToArray();
+            contents=cards.Select(b=>b.Child).ToArray();
+            Fs.Check(y>0 && choices.Count==16,"manual fixture");
+            var manual=outside[5];var neighbour=outside[6];
+            choices[neighbour].IsChecked=true;UpdateSelection();
+            Fs.Check(B("BatchAdopt").IsEnabled && !BatchTargets(true).Any(),"manual selection leaked to toggle");
+            await ApplyAdoptions(new[]{manual});w.UpdateLayout();
+            Fs.Check(filter==4 && manual.Active && !manual.Manual && scroll.VerticalOffset==y && SelectedRows().Single()==neighbour,"manual scroll or selection lost");
+            for(int i=0;i<cards.Length;i++)if(i!=5)
+                Fs.Check(list.Children.Contains(cards[i]) && cards[i].Child==contents[i],"manual neighbour recreated");
+            Find<TextBox>("Search").Text="Manual1";SelectVisible(true);
+            Fs.Check(SelectedRows().Length==6,"filtered manual select");
+            await ApplyAdoptions(SelectedRows());w.UpdateLayout();
+            Fs.Check(filter==4 && Find<TextBox>("Search").Text=="Manual1" && list.Children.Count==0 && outside.Count==9,"manual empty search");
+            filter=0;Find<TextBox>("Search").Clear();w.UpdateLayout();
+            var mixed=outside.First();
+            choices[mixed].IsChecked=true;choices[manual].IsChecked=true;UpdateSelection();
+            Fs.Check(BatchTargets(false).Single()==manual && !BatchTargets(true).Any(),"mixed adoption");
+            var old=list.Children.OfType<Border>().Single(b=>b.Tag==mixed);
+            var child=old.Child;
+            await ApplyAdoptions(new[]{mixed});
+            Fs.Check(list.Children.Contains(old) && old.Child!=child && mixed.Active && SelectedRows().Single()==manual,"inline adoption");
+            filter=4;Render();SelectVisible(true);
+            await ApplyAdoptions(SelectedRows());
+            Fs.Check(outside.Count==0 && choices.Count==0 && T("EmptyTitle").Text=="没有未接管的模组" && e.Scan().Count(r=>r.Active)==16,"manual completion");
+            filter=0;Render();w.Hide();
+            Console.WriteLine("PASS manual adoption scroll, untouched neighbours, filtered batch, mixed selection and empty state");
             Console.WriteLine("PASS stable scroll, unchanged neighbours, mixed batch toggles and filtered selection");
         }
         internal static async void Exercise(Application app){

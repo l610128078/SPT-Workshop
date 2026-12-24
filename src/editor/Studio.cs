@@ -21,7 +21,7 @@ namespace Harbor
 #pragma warning disable 0649
  public class ProfileOption{ public string Key{get;set;} public string Value{get;set;} public override string ToString(){return Value;} }
  public class Field{
-    public string id,title,page,group,value,kind,tag,note,source,tpl,icon;
+    public string id,title,page,group,value,original,kind,tag,note,source,tpl,icon;
     public string[] options;
     public double min,max;
  }
@@ -291,7 +291,11 @@ namespace Harbor
             var tb=new TextBox{Text=val,TextAlignment=TextAlignment.Right,FontFamily=new FontFamily("Consolas"),FontSize=14};
             tb.TextChanged+=(o,e)=>{Change(f.id,tb.Text.Trim());mark();};tb.GotKeyboardFocus+=(o,e)=>tb.SelectAll();Right(row,tb,128);
         }
-        var orig=Txt("原值  "+f.value,12,secondary);orig.TextAlignment=TextAlignment.Right;Right(row,orig,118);
+        bool tc=f.id=="p/characters.pmc.TarCoinBalance";
+        string caption=tc && f.original==null?"当前值  ":"原值  ";
+        var orig=Txt(caption+(f.original??f.value),12,secondary);
+        if(tc)orig.ToolTip="当前存档余额 "+f.value+"。原值取自当前角色首次未撤销的 TC 修改。右侧箭头只重置草稿。";
+        orig.TextAlignment=TextAlignment.Right;Right(row,orig,118);
         string range=f.kind=="int"||f.kind=="float"?(f.min+" – "+f.max+(f.kind=="int"?"  整数":"")):"";
         var label=Label(f.title,String.Join("   ·   ",new[]{f.note,range}.Where(x=>!String.IsNullOrEmpty(x))));
         if(f.tpl!=null)Picture(row,f.tpl,f.icon);
@@ -392,7 +396,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.7.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.7.1";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;
