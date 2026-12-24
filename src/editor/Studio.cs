@@ -219,6 +219,7 @@ namespace Harbor
         L("Heading").Text=n;
         bool items=n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
+        B("Batch").Content=n=="藏身处设施"?"一键满级":"批量设置";
         V("Batch",!items && Tags().Length>0);V("Only",!items||n=="仓库移除");V("Pictures",items||n=="仓库管理");
         L("Placeholder").Text=items?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
         if(!special){
@@ -249,7 +250,7 @@ namespace Harbor
         else{
             var rows=Filtered();total=rows.Count;
             L("Intro").Text=page=="仓库管理"?d.stash:total+" 项设置    ·    可按名称和配置字段搜索    ·    右侧箭头可重置单项";
-            if(page=="藏身处设施")L("Intro").Text="开启后应用，再进游戏确认升级。每次升一级，已满级或待确认的设施不显示。";
+            if(page=="藏身处设施")L("Intro").Text="下拉选择目标等级，或一键升满当前筛选结果（含所有分页）。预览并应用后生效。";
             if(current*pageSize>=total)current=0;
             string last=null;
             foreach(var f in rows.Skip(current*pageSize).Take(pageSize)){
@@ -300,6 +301,11 @@ namespace Harbor
     void Batch(){
         var list=Filtered().Where(f=>!String.IsNullOrEmpty(f.tag)).ToList();
         if(!list.Any()){Info("当前筛选条件下没有可批量设置的字段。");return;}
+        if(page=="藏身处设施"){
+            foreach(var f in list)Change(f.id,f.options.Last());
+            Info("已将筛选出的 "+list.Count+" 个设施设为各自的最高等级，请预览并应用。");
+            Render();return;
+        }
         var box=new StackPanel();var dlg=Popup("批量修改当前筛选结果",box);
         var keys=new ComboBox{ItemsSource=list.Select(f=>f.tag).Distinct().ToList(),SelectedIndex=0};
         var val=new TextBox{Margin=new Thickness(0,10,0,10)};var toggle=new ComboBox{ItemsSource=new[]{"开启","关闭"},SelectedIndex=0,Margin=val.Margin};
@@ -380,7 +386,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.4";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.5";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;

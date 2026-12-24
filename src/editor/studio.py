@@ -468,27 +468,162 @@ class Studio:
                 index[t]=None if t in index else (i,row)
             return index
         db=unique(definitions)
+        self.facilities={}
+        self.busy=set()
+        production=hideout.get('Production') or {}
+        if isinstance(production,dict) and any(isinstance(x,dict) for x in production.values()):
+            recipe_path=DB+'hideout/production.json'
+            try:
+                self.raw[recipe_path]=read(self.rt/recipe_path)
+                data=js(self.raw[recipe_path])
+                recipes={r['_id']:r['areaType'] for r in data['recipes']}
+                for key,job in production.items():
+                    if isinstance(job,dict):
+                        self.busy.add(recipes.get(job.get('RecipeId') or job.get('recipeId') or key))
+            except (OSError,ValueError,KeyError,TypeError):
+                self.busy.add(None)
         for t,entry in unique(areas).items():
             if not entry or not db.get(t) or not 0<=t<len(AREA_NAMES):continue
-            # Seasonal, quest-driven and linked areas are handled by the game.
-            if t in (21,22,25):continue
             i,area=entry
             spec=db[t][1]
             stages=spec.get('stages')
             level=area.get('level')
             if spec.get('enabled') is not True or not isinstance(stages,dict):continue
             if type(level) is not int or level<0 or str(level) not in stages:continue
-            stage=stages.get(str(level+1))
-            if not isinstance(stage,dict) or stage.get('autoUpgrade') is not False:continue
-            building=area.get('constructing')
-            end=area.get('completeTime')
-            if type(building) is not bool or type(end) is not int:continue
-            if (building and end<=time.time()) or (not building and end!=0):continue
-            group='跳过剩余工期' if building else '免材料建造下一级'
-            title=f'{AREA_NAMES[t]}  ·  {level} → {level+1} 级'
-            self.add('藏身处设施',group,title,'p',('Hideout','Areas',i,'completeTime'),
-                typ='bool',virtual=False,tag=group,
-                note='回游戏确认升级' if building else '跳过材料和前置条件，请按正常顺序升级')
+            if type(area.get('constructing')) is not bool or type(area.get('completeTime')) is not int or area['completeTime']<0:continue
+            self.facilities[t]=(i,area,spec)
+        for t,(i,area,spec) in self.facilities.items():
+            if t in (21,22,25):continue
+            stages=spec['stages']
+            # A missing stage breaks the chain of cumulative bonuses.
+            levels=[]
+            for n in range(len(stages)):
+                stage=stages.get(str(n))
+                if not isinstance(stage,dict) or (n and stage.get('autoUpgrade') is not False):break
+                if t==24 and (25 not in self.facilities or str(n) not in self.facilities[25][2]['stages']):break
+                if t==3 and n==0:continue
+                levels.append(str(n))
+            if str(area['level']) not in levels or len(levels)<2:continue
+            note='可选等级 '+levels[0]+' – '+levels[-1]
+            if area['constructing']:note+=' · 修改后结束施工'
+            if t==24:note+=' · 同步副面'
+            self.add('藏身处设施','设施等级',AREA_NAMES[t],'p',('Hideout','Areas',i,'level'),
+                     int(levels[0]),int(levels[-1]),'enum',note,levels,tag='设施等级')
+
+    def plan_facilities(self,targets,ops,changes,ids):
+        pmc=self.pmc
+        root=('characters','pmc')
+        inventory=pmc['Inventory']
+        items=inventory['items']
+        index={x['_id']:i for i,x in enumerate(items)}
+        links=dict(inventory.get('hideoutAreaStashes') or {})
+        bonuses=list(pmc.get('Bonuses') or [])
+        energy=0
+        additions=[]
+        removed=DropRows()
+        def children(uid):
+            return [x for x in items if x.get('parentId')==uid]
+        def container(t,spec,old,new):
+            uid=links.get(str(t),spec.get('_id'))
+            title=AREA_NAMES[t]
+            req(uid and uid!=inventory.get('stash') and uid!=inventory.get('equipment'),title+'的容器关联异常。')
+            if uid in index:
+                item=items[index[uid]]
+                # Some editions already include a level-one stand at level zero.
+                expected=old or spec['stages']['1'].get('container')
+                req(item['_tpl']==expected and not item.get('parentId'),title+'容器模板不匹配。')
+            elif old:raise ValueError(title+'原容器缺失。')
+            if targets[t]<self.facilities[t][1]['level']:
+                if t!=26:req(not children(uid),'请先清空'+title+'再降级。')
+            if new:
+                req(new in self.items,title+'缺少物品模板。')
+                links[str(t)]=uid
+                if uid in index:ops[BAG+(index[uid],'_tpl')]=new
+                else:
+                    req(uid not in ids,title+'容器标识冲突。')
+                    ids.add(uid)
+                    additions.append(dict(_id=uid,_tpl=new))
+            else:
+                links.pop(str(t),None)
+                removed.add(index[uid])
+            if t!=26:return
+            slots=[s['_name'] for s in self.items[new]['_props']['Slots']] if new else []
+            req(not new or slots,'装备架缺少槽位。')
+            for stand in children(uid):
+                if stand.get('slotId') in slots:continue
+                req(stand['_tpl']=='55d7217a4bdc2d86028b456d','装备架存在未知物品。')
+                for pocket in children(stand['_id']):
+                    req(pocket.get('slotId')=='Pockets' and not children(pocket['_id']),'请先清空要移除的装备架。')
+                    removed.add(index[pocket['_id']])
+                removed.add(index[stand['_id']])
+            for slot in slots:
+                if any(x.get('slotId')==slot for x in children(uid)):continue
+                pocket=next((x for x in children(inventory['equipment']) if x.get('slotId')=='Pockets'),None)
+                req(pocket,'缺少角色口袋模板，无法创建装备架。')
+                stand=fresh(ids)
+                additions.extend([dict(_id=stand,_tpl='55d7217a4bdc2d86028b456d',parentId=uid,slotId=slot),
+                                  dict(_id=fresh(ids),_tpl=pocket['_tpl'],parentId=stand,slotId='Pockets')])
+        if 24 in targets:targets[25]=targets[24]
+        if (6 in targets or 7 in targets) and all(t in self.facilities for t in (6,7,22)):
+            wall=self.facilities[22]
+            if wall[1]['level']==0 and '3' in wall[2]['stages'] and all(targets.get(t,self.facilities[t][1]['level'])>=1 for t in (6,7)):
+                targets[22]=3
+        for t,new in targets.items():
+            i,area,spec=self.facilities[t]
+            old=area['level']
+            stages=spec['stages']
+            path=root+('Hideout','Areas',i)
+            if new<old:
+                req(t not in self.busy and None not in self.busy,'有相关或无法识别的制作记录，请先完成并领取产物再降级。')
+                req(not any(s.get('item') or s.get('Item') for s in area.get('slots') or []),
+                    '请先取出'+AREA_NAMES[t]+'中的物品再降级。')
+            ops[path+('level',)]=new
+            ops[path+('constructing',)]=False
+            ops[path+('completeTime',)]=0
+            label=AREA_NAMES[t]+('（结束施工）' if area['constructing'] else '')
+            changes.append(dict(name='设施等级 / '+label,old=str(old),new=str(new),file='角色存档'))
+            self.titles[self.who].append(label)
+            if t==22:continue
+            before,after=stages[str(old)],stages[str(new)]
+            if before.get('container') or after.get('container'):
+                container(t,spec,before.get('container'),after.get('container'))
+            for n in range(min(old,new)+1,max(old,new)+1):
+                for bonus in stages[str(n)].get('bonuses',[]):
+                    bid=bonus.get('id')
+                    req(bid,'设施加成缺少标识。')
+                    found=next((b for b in bonuses if b.get('id')==bid),None)
+                    if new>old and found is None:
+                        value=dict(bonus)
+                        if value.get('type')=='TextBonus':
+                            for k in ('passive','production','visible'):value.pop(k,None)
+                        bonuses.append(value)
+                        if value['type']=='MaximumEnergyReserve':energy+=value['value']
+                    elif new<old and found is not None:
+                        bonuses.remove(found)
+                        if found['type']=='MaximumEnergyReserve':energy-=found['value']
+            if t==3:
+                def stash_tpl(stage):
+                    return next((b.get('templateId') for b in stage.get('bonuses',[]) if b['type']=='StashSize'),None)
+                tpl=stash_tpl(after)
+                pos=index[inventory['stash']]
+                req(tpl and items[pos]['_tpl']==stash_tpl(before),'当前仓库为特殊模板，无法安全切换等级。')
+                grid=next((g['_props'] for g in self.items.get(tpl,{}).get('_props',{}).get('Grids',[]) if g['_name']=='hideout'),{})
+                req(grid.get('cellsV',0)>=self.start and grid.get('cellsH',0)>=self.width,'目标仓库空间不足，请先整理仓库。')
+                ops[BAG+(pos,'_tpl')]=tpl
+        if bonuses!=(pmc.get('Bonuses') or []):ops[root+('Bonuses',)]=bonuses
+        if links!=(inventory.get('hideoutAreaStashes') or {}):ops[root+('Inventory','hideoutAreaStashes')]=links
+        if energy:
+            path=root+('Health','Energy')
+            health=pmc['Health']['Energy']
+            maximum=health['Maximum']+energy
+            req(maximum>0,'角色能量上限异常。')
+            ops[path+('Maximum',)]=maximum
+            if ops.get(path+('Current',),health['Current'])>maximum:
+                req(path+('Current',) not in ops,'角色能量超过降级后的上限。')
+                ops[path+('Current',)]=maximum
+            changes.append(dict(name='能量上限',old=display(health['Maximum']),new=display(maximum),file='角色存档'))
+        for i,item in enumerate(additions,len(items)):ops[BAG+(i,)]=item
+        return removed
     def inventory(self):
         self.inv=inv=self.pmc['Inventory']
         itemdata=read(self.rt/DB/'templates/items.json')
@@ -793,17 +928,12 @@ class Studio:
             if not left or not right or (left not in parsed and right not in parsed):continue
             def final(k):return float(parsed.get(k,self.fields[k]['value']))
             req(final(left)<=final(right),self.fields[left]['group']+' · '+self.fields[left]['title']+' 不能高于上限。')
+        targets={}
         for k,val in parsed.items():
             v=self.fields[k];f,path=self.links[k]
             if display(val)==v['value']:continue
-            if path[2:4]==('Hideout','Areas'):
-                # Keep the upgrade pending for SPT's UpgradeComplete handler.
-                # Zero denotes an idle facility. One is an expired Unix timestamp.
-                edits[f][path]=1
-                edits[f][path[:-1]+('constructing',)]=True
-                self.titles[self.who].append(v['title'])
-                changes.append(dict(name=v['group']+' / '+v['title'],old='建造中' if get(self.pmc,path[2:]) else '未开工',
-                                    new='待游戏内确认',file='角色存档'))
+            if v['page']=='藏身处设施':
+                targets[self.pmc['Hideout']['Areas'][path[4]]['type']]=int(val)
                 continue
             if path[-1]=='SavageLockTime':val=0
             if path[-1] in ('overrideCraftTimeSeconds','overrideBuildTimeSeconds'):req(val!=0,'建造与制作时间请使用 -1 或正整数。')
@@ -816,6 +946,9 @@ class Studio:
             changes.append(dict(name=label,old=v['value'],new=display(val),file=Path(f).name if f!=self.profile else '角色存档'))
         ids=set(getattr(self,'byid',{}))
         dropped=self.remove_plan(remove,changes,parsed)
+        if targets:
+            req(not cart and not remove,'请将藏身处等级与仓库物品增删分开应用。')
+            dropped=self.plan_facilities(targets,edits[self.profile],changes,ids)
         if dropped:edits.setdefault(self.profile,{})
         additions=self.grant(cart,ids=ids)
         mailed=self.mail_plan(mail,edits[self.profile],changes,ids) if mail else 0
