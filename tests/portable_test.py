@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,tempfile,zipfile,subprocess,sys,os
 base=Path(__file__).resolve().parents[2]
 tag='SPT-Workshop-5.0.0-48982-Win64'
-archive='SPT-Workshop-v1.8.0-5.0.0-48982-Win64.zip'
+archive='SPT-Workshop-v1.9.0-5.0.0-48982-Win64.zip'
 def dump(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(json.dumps(obj,indent=2).encode())
 with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 ')as temp:
@@ -132,6 +132,11 @@ with tempfile.TemporaryDirectory(dir=base/'checks',prefix='工坊 首次运行 '
     dump(db/'templates/items.json',{stashTpl:{'_props':{'Grids':[{'_name':'hideout','_props':{'cellsH':10,'cellsV':10}}]}},'money':{'_name':'Money'},tid:{'_type':'Item','_parent':'money','_props':{'Width':1,'Height':1,'StackMaxSize':1000000}}})
     dump(db/'locales/global/ch.json',{tid+' Name':'卢布'})
     dump(db/'templates/handbook.json',{'Items':[{'Id':tid}]})
+    example=json.loads(profile.read_bytes())
+    example['characters']['pmc']['Quests']=[dict(qid='task',status=2)]
+    dump(profile,example)
+    dump(db/'templates/quests.json',dict(task=dict(conditions=dict(AvailableForFinish=[
+        dict(id='cond',conditionType='HandoverItem',value=100,target=[tid])]))))
     before=disk()
     import shutil
     helper=tool/'TestHost.exe'

@@ -151,6 +151,13 @@ namespace Harbor {
     }
     internal partial class Studio {
         internal void StageFixture(){
+            Page("智能仓库");
+            Fs.Check(d.materials.rows.Length==1 && d.materials.rows[0].missing==100,"incorrect material demand");
+            Fill(d.materials.rows);Fill(d.materials.rows);
+            Fs.Check(cart.Count==1 && cart[0].qty==100 && !cart[0].fir,"repeated material order");
+            Page("物品目录");
+            Fs.Check(PendingCount==1,"lost pending materials");
+            ResetOrders();
             Page("智能概览");
             Fs.Check(d.overview!=null,"overview missing");
             reportTab="存档体检";Render();

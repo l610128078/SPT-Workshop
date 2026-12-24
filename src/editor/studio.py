@@ -355,6 +355,15 @@ class Studio:
                 self.presets.pop('恢复状态',None)
                 self.stacks={};self.catalog=[];self.goods={};self.stockRows=[];self.removable={}
                 self.notices.append('此角色结构异常，已关闭角色编辑。可切换角色或在模组管理器还原存档。'+str(exc)[:84])
+        if self.who and any(isinstance(q,dict) and str(q.get('status')) in ('2','Started')
+                            for q in (self.pmc.get('Quests') if isinstance(self.pmc.get('Quests'),list) else [])):
+            path=DB+'templates/quests.json'
+            try:self.raw[path]=read(self.rt/path)
+            except (ValueError,OSError):pass
+        if self.who and self.pmc.get('Hideout'):
+            path=DB+'hideout/customAreas.json'
+            try:self.raw[path]=read(self.rt/path)
+            except (ValueError,OSError):pass
         self.fp=sha(enc([self.catalog_hash,{k:sha(v)for k,v in sorted(self.raw.items())}]).encode())
     def load_users(self):
         guard(self.rt/PRO)
@@ -666,6 +675,7 @@ class Studio:
         items=js(itemdata)
         locale=self.rt/DB/'locales/global'
         lang=js(read(locale/'ch.json')) if (locale/'ch.json').is_file() else js(read(locale/'en.json'))
+        self.lang=lang
         self.items=items;self.stacks={};self.names={};self.goods={};self.catalog=[]
         book=js(read(self.rt/DB/'templates/handbook.json'))
         self.book_prices={r['Id']:r.get('Price') for r in book['Items']}
@@ -1076,6 +1086,121 @@ class Studio:
             plans[f]=dict(a=sha(raw),b=sha(out),steps=steps,undo=False)
         if TC_KEY in parsed:plans[self.profile]['tcBefore']=int(self.fields[TC_KEY]['value'])
         return plans,dict(changes=changes,count=len(plans),stacks=sum(x['parentId']==self.inv['stash'] for x in additions),mailed=mailed,removed=len(dropped or ()),character=self.profile in plans)
+    def materials(self):
+        """Reserve saved stash quantities once, strict FIR before unrestricted needs."""
+        issues=[]
+        needs=[]
+        p=self.pmc
+        def skip(label,reason):
+            issues.append(dict(title=str(label),detail=reason))
+        def number(n):
+            if type(n) is int:return n
+            if type(n) is float and n.is_integer():return int(n)
+            if isinstance(n,str) and n.isascii() and n.isdigit():return int(n)
+            raise ValueError('数量或进度异常')
+        def demand(label,kind,tid,qty,fir,condition):
+            if not 0<qty<=2000000000 or type(fir) is not bool:
+                skip(label,'数量或带勾条件异常');return
+            name=self.names.get(tid,tid)
+            if (condition.get('isEncoded') or condition.get('isFunctional') or condition.get('dogtagLevel')
+                or condition.get('minDurability') or condition.get('maxDurability',100)!=100
+                or condition.get('onlyScav') or condition.get('requiredLevel')):
+                skip(label,f'{name} × {qty} · 需核对耐久、等级、编码或功能');return
+            if tid not in self.items or not name:
+                skip(label,f'缺少模板 {tid} × {qty}');return
+            needs.append(dict(id=tid,name=name,kind=kind,source=label,required=qty,fir=fir))
+        active=[q for q in p.get('Quests') or [] if str(q.get('status')) in ('2','Started')]
+        counters=p.get('TaskConditionCounters') or {}
+        templates={}
+        if active:
+            try:
+                templates=js(self.raw[DB+'templates/quests.json'])
+                if isinstance(templates,list):templates={t['_id']:t for t in templates}
+                if not isinstance(templates,dict):raise ValueError()
+            except (ValueError,KeyError,TypeError):
+                templates={}
+                skip('任务表不可用','固定任务未完整统计')
+            for group in p.get('RepeatableQuests') or []:
+                for task in group.get('activeQuests') or []:
+                    if task.get('_id'):templates.setdefault(task['_id'],task)
+        ids=[q.get('qid') for q in active]
+        for q in active:
+            key=q.get('qid')
+            if not key or ids.count(key)>1:
+                skip(key,'任务编号缺失或重复');continue
+            tpl=templates.get(key)
+            if not tpl:skip(key,'未找到本地任务模板');continue
+            if tpl.get('enabled') is False or tpl.get('status') in ('Disabled','Inactive') or tpl.get('questStatus') in ('Disabled','Inactive'):continue
+            label=self.lang.get(tpl.get('name')) or self.lang.get(key+' name') or tpl.get('QuestName') or key
+            conditions=tpl.get('conditions',{}).get('AvailableForFinish')
+            if not isinstance(conditions,list):skip(label,'缺少完成条件');continue
+            seen=set()
+            for c in conditions:
+                if c.get('conditionType')=='WeaponAssembly':skip(label,'枪械组装需手动核对');continue
+                if c.get('conditionType')!='HandoverItem':continue
+                cid=c.get('id')
+                if not cid or cid in seen:skip(label,'条件编号缺失或重复');continue
+                seen.add(cid)
+                if cid in (q.get('completedConditions') or []):continue
+                try:
+                    counter=counters.get(cid,{})
+                    if (counter.get('sourceId') or counter.get('SourceId') or key)!=key:raise ValueError()
+                    done=number(counter.get('value',counter.get('Value',0)))
+                    required=number(c['value'])
+                    if done<0 or required<=0:raise ValueError()
+                    qty=required-done
+                except (ValueError,TypeError,KeyError,AttributeError):
+                    skip(label,'无法核对交付进度');continue
+                if qty<=0:continue
+                targets=c.get('target')
+                if isinstance(targets,str):targets=[targets]
+                if not isinstance(targets,list) or len(targets)!=1:
+                    skip(label,'可替代材料需手动选择 × '+str(qty)+' · '+' / '.join(str(self.names.get(t,t)) for t in targets or []));continue
+                demand(label,'任务',targets[0],qty,c.get('onlyFoundInRaid',False),c)
+        if (p.get('Hideout') or {}).get('Areas') and not hasattr(self,'facilities'):
+            skip('藏身处','设施表不可用')
+        facilities=dict(getattr(self,'facilities',{}))
+        if DB+'hideout/customAreas.json' in self.raw:
+            try:
+                custom=js(self.raw[DB+'hideout/customAreas.json'])
+                for spec in (custom.values() if isinstance(custom,dict) else custom):
+                    if spec.get('enabled') is not True:continue
+                    for area in p['Hideout']['Areas']:
+                        if area.get('type')==spec.get('type') and type(area.get('type')) is int:
+                            facilities.setdefault(area['type'],(None,area,spec))
+            except (ValueError,KeyError,TypeError,AttributeError):skip('自定义设施','模板读取不完整')
+        for t,(_,area,spec) in facilities.items():
+            if t==25 or area.get('constructing') or (area.get('completeTime') or 0)>0:continue
+            level=area.get('level',0)+1
+            stage=spec.get('stages',{}).get(str(level))
+            if not stage or stage.get('autoUpgrade'):continue
+            label=(AREA_NAMES[t] if 0<=t<len(AREA_NAMES) else str(t))+' → Lv.'+str(level)
+            for c in stage.get('requirements') or []:
+                if c.get('type')!='Item':continue
+                try:qty=number(c.get('count'))
+                except ValueError:skip(label,'材料数量异常');continue
+                demand(label,'藏身处',c.get('templateId'),qty,c.get('isSpawnedInSession',False),c)
+        pool=defaultdict(int)
+        bad=set()
+        for row in self.stockRows:
+            tid=row['id']
+            fir=(self.byid[row['uid']].get('upd') or {}).get('SpawnedInSession',False)
+            cap=self.items[tid]['_props'].get('StackMaxSize',1)
+            if type(row['qty'])!=int or not 0<row['qty']<=cap or type(fir)!=bool:bad.add(tid)
+            else:pool[tid,fir]+=row['qty']
+        rows=[]
+        for r in sorted(needs,key=lambda n:not n['fir']):
+            tid=r['id'];rest=r['required']
+            if tid in bad:skip(r['source'],r['name']+' · 堆叠异常，请先体检');continue
+            for flag in ([True] if r['fir'] else [False,True]):
+                taken=min(rest,pool[tid,flag])
+                pool[tid,flag]-=taken;rest-=taken
+            r.update(missing=rest,allocated=r['required']-rest)
+            if rest and (tid not in self.goods or (r['fir'] and self.kinds[tid]=='Money')):
+                skip(r['source'],r['name']+' · 缺 '+str(rest)+'，请在游戏内获取');continue
+            rows.append(r)
+        return dict(rows=rows,issues=issues)
+
     def overview(self):
         """Read-only report. Never add display-only prices to the edit fingerprint."""
         if not self.who:return None
@@ -1236,6 +1361,10 @@ def dispatch(o):
         if TC_KEY in s.fields:
             s.fields[TC_KEY]['original']=hist.original_tc(s.who,s.raw[s.profile])
         result=s.result()
+        if getattr(s,'indexed',False):
+            try:result['materials']=s.materials()
+            except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+                s.notices.append('材料需求无法完整读取，已停用补齐。')
         try:result['overview']=s.overview()
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
             s.notices.append('概览读取不完整，请核对角色和本地模板。')

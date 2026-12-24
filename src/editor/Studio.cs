@@ -32,7 +32,10 @@ namespace Harbor
  public class Finding {public string title,detail;}
  public class Estimate {public string id,name,cat,source;public decimal qty,unit,amount;}
  public class Overview {public string[] summary;public Finding[] issues;public Estimate[] values;}
+ public class Need {public string id,name,kind,source;public int required,allocated,missing;public bool fir;}
+ public class MaterialReport {public Need[] rows;public Finding[] issues;}
  public class Data {
+    public MaterialReport materials;
     public Overview overview;
     public string[] databaseFiles; public bool pending,character; public int count,stacks,mailed,removed;
     public string fp,who,stash,digest,error,warning;
@@ -176,11 +179,11 @@ namespace Harbor
         w=owner;engine=shared;check=preview;openSaves=goToSaves;stateChanged=changed;navigation=nav;
         using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Studio.xaml"))view=(UserControl)XamlReader.Load(s);
         host.Children.Add(view);
-        string[] sections={"快捷方案","智能概览","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
-        string[] glyphs={"\uE734","\uE9D9","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
+        string[] sections={"快捷方案","智能概览","智能仓库","角色属性","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","藏身处任务","时间与天气","历史与还原"};
+        string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE77B","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE80F","\uE823","\uE81C"};
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
-            if(i==2||i==10||i==17)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
+            if(i==3||i==11||i==18)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
             var b=Btn("",()=>Page(n),"Nav");b.Height=29;b.Margin=new Thickness(0,0,0,1);
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
@@ -229,7 +232,7 @@ namespace Harbor
     void Page(string n){
         if(d==null)return;
         if(d.pending)n="历史与还原";
-        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="物品目录"))
+        if(remember && (page=="仓库管理"||page=="仓库移除"||page=="智能概览"||page=="智能仓库"||page=="物品目录"))
             filters[page]=new ViewState{query=Search.Text,category=Groups.SelectedItem as string,index=current,changed=only};
         remember=true;
         page=n;current=0;only=false;Info("");
@@ -240,12 +243,13 @@ namespace Harbor
         L("Heading").Text=n;
         bool items=n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
+        B("Only").Content=n=="智能仓库"?"只看缺料":"仅看改动";
         B("Batch").Content=n=="藏身处设施"?"一键满级":"批量设置";
         V("Batch",!items && Tags().Length>0);V("Only",n!="智能概览"&&(!items||n=="仓库移除"));V("Pictures",items||n=="仓库管理");
-        L("Placeholder").Text=(items||n=="智能概览")?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
+        L("Placeholder").Text=n=="智能仓库"?"搜索物品、任务、设施或模板 ID":(items||n=="智能概览")?"搜索物品名、简称或模板 ID":"搜索名称、说明或字段";
         if(!special){
             suppressed=true;Search.Clear();
-            IEnumerable<string> categories=n=="智能概览"?new[]{"物品","现金","无报价"}:items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
+            IEnumerable<string> categories=n=="智能仓库"?new[]{"任务","藏身处","手动核对"}:n=="智能概览"?new[]{"物品","现金","无报价"}:items?(n=="仓库移除"?d.stock:d.catalog).Select(x=>x.cat):fields.Values.Where(x=>x.page==n).Select(x=>x.group);
             Groups.ItemsSource=new[]{"全部分类"}.Concat(categories.Distinct()).ToList();Groups.SelectedIndex=0;
             ViewState state;
             if(filters.TryGetValue(n,out state)){
@@ -271,6 +275,7 @@ namespace Harbor
         V("Placeholder",Search.Text.Length==0);F<ScrollViewer>("Scroll").ScrollToTop();
         B("Only").Foreground=Col(only?mint:secondary);
         if(page=="快捷方案")Presets();
+        else if(page=="智能仓库")Materials();
         else if(page=="智能概览")Report();
         else if(page=="历史与还原")History();
         else if(page=="物品目录"||page=="物资邮件")Catalog();
@@ -355,6 +360,61 @@ namespace Harbor
     }
     string reportTab="概览";
     string valueSort="总价";
+    readonly HashSet<Need> marked=new HashSet<Need>();
+    readonly Dictionary<Need,Order> queued=new Dictionary<Need,Order>();
+    bool Planned(Need n){return queued.ContainsKey(n)&&cart.Contains(queued[n]);}
+    bool CanFill(Need n){return n.missing>0&&!Planned(n);}
+    bool MaterialConflict(){
+        return remove.Count>0 || draft.Keys.Any(k=>fields[k].page=="仓库管理"||fields[k].page=="藏身处设施")
+            || cart.Any(x=>!queued.ContainsValue(x));
+    }
+    void Fill(IEnumerable<Need> selection){
+        var list=selection.Where(CanFill).ToList();
+        if(list.Count==0){Info("没有可补齐的缺料。");return;}
+        if(MaterialConflict()){Info("请先应用或撤下手动添加、移除、仓库编辑和设施等级草稿，再补齐材料。");return;}
+        foreach(var n in list){
+            var order=new Order{id=n.id,qty=n.missing,fir=n.fir};
+            cart.Add(order);queued[n]=order;marked.Remove(n);
+        }
+        Info("已暂存 "+list.Count+" 项。可在物品目录撤下，预览确认后才写入。");
+        Render();
+    }
+    void Materials(){
+        L("Intro").Text="当前存档的材料预留   ·   先分带勾需求，同等条件任务优先   ·   不含随身装备";
+        var report=d.materials;
+        if(report==null){AddHelp("请先选择可读取的角色，并在智能概览检查库存。");return;}
+        var rows=report.rows.Where(x=>Matches(x.kind,x.name+" "+x.source+" "+x.id)&&(!only||x.missing>0)).ToList();
+        var issues=report.issues.Where(x=>(Groups.SelectedIndex==0||Groups.SelectedIndex==3)&&
+            (x.title+" "+x.detail).IndexOf(Search.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToList();
+        total=rows.Count+issues.Count;if(current*pageSize>=total)current=0;
+        var bar=new DockPanel();
+        var list=rows.Where(CanFill).ToList();
+        Right(bar,Btn("待添加",()=>Page("物品目录")));
+        var all=Btn("补齐筛选 "+list.Count,()=>Fill(list));all.IsEnabled=list.Count>0;Right(bar,all);
+        var selected=Btn("补齐选中",()=>Fill(rows.Where(n=>marked.Contains(n))));
+        Right(bar,selected);
+        Action update=()=>{int count=list.Count(n=>marked.Contains(n));selected.IsEnabled=count>0;selected.Content="补齐选中 "+count;};
+        update();
+        bar.Children.Add(Txt("缺料 "+rows.Count(x=>x.missing>0)+"   ·   待核对 "+issues.Count,13,mint,true));
+        Body.Children.Add(Card(bar));
+        AddHelp("补齐仅暂存当前筛选下的缺料（含其他分页），不交任务、不升级设施。手动核对项不参与预留和补齐。");
+        if(total==0)AddHelp("没有符合条件的记录。只统计已接任务交付和设施下一级。");
+        int start=current*pageSize;
+        foreach(var n in rows.Skip(start).Take(pageSize)){
+            var line=new DockPanel();
+            var checkBox=new CheckBox{IsChecked=marked.Contains(n),IsEnabled=CanFill(n),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,12,0)};
+            var item=n;
+            checkBox.Click+=(s,e)=>{if(checkBox.IsChecked==true)marked.Add(item);else marked.Remove(item);update();};
+            line.Children.Add(checkBox);
+            if(Planned(n))Right(line,Btn("撤下",()=>{cart.Remove(queued[item]);queued.Remove(item);Render();}));
+            else if(CanFill(n))Right(line,Btn("补齐",()=>Fill(new[]{item})));
+            Right(line,Txt((Planned(n)?"待添加 ":n.missing>0?"缺 ":"已齐")+(n.missing>0?n.missing.ToString("N0"):""),14,n.missing>0&&!Planned(n)?"#F2B26D":mint,true));
+            line.Children.Add(Label(n.name+(n.fir?"   ·   战局中找到":"")+"    "+n.allocated.ToString("N0")+" / "+n.required.ToString("N0"),n.kind+"    ·    "+n.source+"    ·    "+n.id));
+            Body.Children.Add(Card(line));
+        }
+        foreach(var issue in issues.Skip(Math.Max(0,start-rows.Count)).Take(Math.Min(pageSize,Math.Max(0,start+pageSize-rows.Count))))
+            Body.Children.Add(Card(Label("手动核对   ·   "+issue.title,issue.detail)));
+    }
     void Report(){
         L("Intro").Text="当前角色的已读取存档   ·   不含未应用草稿   ·   点击重读可更新";
         var report=d.overview;
@@ -376,6 +436,7 @@ namespace Harbor
                 if(i==3)Head("仓库价值");
                 Body.Children.Add(Card(Txt(report.summary[i],14,i>=3?mint:white,true)));
             }
+            if(d.materials!=null)Body.Children.Add(Btn("智能仓库    ·    缺料 "+d.materials.rows.Count(n=>n.missing>0)+" 项    ·    手动核对 "+d.materials.issues.Length+" 项",()=>Page("智能仓库")));
             AddHelp("体检发现 "+report.issues.Length+" 条待核对记录。统计缺失时显示 — 。估值仅计算有报价的仓库物品。");
             return;
         }
@@ -475,7 +536,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.8.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/1.9.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;
@@ -560,7 +621,7 @@ namespace Harbor
         onlinePictures=!onlinePictures;misses.Clear();Render();
     }
     void ResetOrders(){
-        draft.Clear();cart.Clear();mailCart.Clear();remove.Clear();mailText=defaultText;mailHours=48;
+        marked.Clear();queued.Clear();draft.Clear();cart.Clear();mailCart.Clear();remove.Clear();mailText=defaultText;mailHours=48;
     }
     object Mail(){return mailCart.Count==0?null:new{text=mailText,hours=mailHours,items=mailCart};}
     object Query(string cmd,string digest=null){
@@ -714,6 +775,7 @@ namespace Harbor
         panel.Children.Add(ok);box.Children.Add(panel);return dialog;
     }
     async void Preview(){
+        if(queued.Keys.Any(Planned)&&MaterialConflict()){Info("补齐材料请与手动增删、仓库编辑和藏身处升降级分开应用。");return;}
         if(UnattachedLetter && !Ask("这封邮件没有附件。继续应用其他修改将丢弃邮件草稿，确认继续？"))return;
         Wait(true,"正在验证修改和还原记录");
         try{
