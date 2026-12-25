@@ -1,0 +1,63 @@
+name: Build SPT Workshop v3.2.0
+on:
+  push:
+    branches: [publish/v3.2.0]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b4de23bde340e8d983d5f9db35587b8b2de72cc9
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python tests/test_database.py -v
+      - run: python tests/test_hideout.py -v
+      - run: python tests/test_currency.py -v
+      - run: python tests/test_overview.py -v
+      - run: python tests/test_materials.py -v
+      - run: python tests/test_tasks.py -v
+      - run: python tests/test_progression.py -v
+      - run: python tests/test_reports.py -v
+      - run: python tests/test_services.py -v
+      - run: python tests/test_storage.py -v
+      - run: python tests/test_templates.py -v
+      - run: python tests/test_waves.py -v
+      - run: ./build.ps1 -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPT-Workshop-v3.2.0-Win64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: l610128078/SPT-Workshop
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=SPT-Workshop-v3.2.0-5.0.0-48982-Win64.zip
+          hash=$(sha256sum "dist/$file" | cut -c1-64)
+          cat >notes.md <<'END'
+          适用于 SPT 5.0.0 / 48982 · Windows 64 位。
+
+          从工坊启动服务端前自动备份。还原与存档页可开启空闲时每 15 分钟备份、核对当前角色与还原点、查看占用并手动确认清理旧自动备份。兼容仓库内部拖放事件。
+
+          退出游戏、启动器、服务端和工坊，备份后合并程序目录，保留模组库和 Tuner/history、Tuner/state.json。Windows 模拟测试通过，尚未在真实游戏内验证。
+          END
+          echo "SHA-256 · $hash" >>notes.md
+          for i in {1..30}; do if gh release view v3.1.0 >/dev/null 2>&1; then break; fi; sleep 8; done
+          gh release view v3.1.0 >/dev/null
+          gh release create v3.2.0 "dist/$file" --target b4de23bde340e8d983d5f9db35587b8b2de72cc9 --title 'SPT 工坊 v3.2.0 · 智能备份与存档对比' --notes-file notes.md --latest
+          gh release download v3.2.0 -p "$file" -D verify
+          echo "$hash  verify/$file" | sha256sum -c -
+          gh api repos/$GH_REPO/releases/latest --jq .tag_name
