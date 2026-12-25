@@ -179,6 +179,9 @@ namespace Harbor {
         internal void StageFixture(){
             Page("可视化仓库");
             Fs.Check(d.tiles!=null&&d.cols>0,"layout");
+            Fs.Check(FindAll("可视化").Any(x=>x.page=="可视化仓库"),"global search");
+            Fs.Check(ReleaseVersion(@"{""tag_name"":""v3.4.1""}").Minor==4,"version parsing");
+            SetLook(new Appearance{theme="浅色"},false);
             Page("个性化");
             SetLook(new Appearance{zoom=105},false);
             Fs.Check(view.LayoutTransform.Value.M11==1.05,"zoom");

@@ -195,6 +195,13 @@ namespace Harbor
         }
         string[] sections={"快捷方案","智能概览","智能仓库","任务管理","角色属性","玩家 Scav","通行证与声望","技能专精","商人关系","藏身处设施","仓库管理","物品目录","仓库移除","物资邮件","战局规则","地图与物资","AI 与首领","死亡与保险","交易与市场","跳蚤市场","藏身处任务","时间与天气","波次与首领","空间扩展","物品模板","战局统计","个性化","可视化仓库","历史与还原"};
         string[] glyphs={"\uE734","\uE9D9","\uE8F1","\uE8FD","\uE77B","\uE716","\uE8D7","\uE9D2","\uE716","\uE80F","\uE7B8","\uE710","\uE74D","\uE715","\uE713","\uE707","\uE7C8","\uE73E","\uE7BF","\uE719","\uE80F","\uE823","\uE7C8","\uE740","\uE8A5","\uE9F9","\uE790","\uE80A","\uE81C"};
+        if(!check&&File.Exists(pinFile)){
+            try{
+                var prefs=Fs.Read<Pins>(pinFile);
+                if(prefs!=null&&prefs.stars!=null&&prefs.recent!=null)pins=prefs;
+            }catch(Exception ex){engine.Log(ex.Message);}
+        }
+        var finder=Btn("搜索与收藏   Ctrl+K",Finder);finder.Margin=new Thickness(0,0,0,6);nav.Children.Add(finder);
         for(int i=0;i<sections.Length;i++){
             string n=sections[i];
             if(i==4||i==14||i==28)nav.Children.Add(new Border{Height=1,Background=Col("#303A3D"),Margin=new Thickness(13,4,13,4)});
@@ -202,7 +209,8 @@ namespace Harbor
             var box=new StackPanel{Orientation=Orientation.Horizontal};
             box.Children.Add(new TextBlock{Text=glyphs[i],Style=StyleOf("Ic"),FontSize=14});
             box.Children.Add(new TextBlock{Text=n,FontSize=13});b.Content=box;
-            menu[n]=b;nav.Children.Add(b);
+            b.MouseRightButtonUp+=(s,e)=>{if(!busy){Pin(n);Info((pins.stars.Contains(n)?"已收藏 ":"已取消收藏 ")+n);}};
+            b.ToolTip="右键收藏，在 Ctrl+K 中查看";menu[n]=b;nav.Children.Add(b);
         }
         Wire("CloseInfo",()=>Info(""));Wire("Reload",RefreshData);
         Wire("Preview",Preview);Wire("Clear",()=>{if(Abandon()){ResetOrders();Page(page);}});
@@ -218,6 +226,7 @@ namespace Harbor
         };
         Search.TextChanged+=(s,e)=>{if(!suppressed&&!busy){current=0;Render();}};
         Groups.SelectionChanged+=(s,e)=>{if(!suppressed&&!busy){current=0;Render();}};
+        w.PreviewKeyDown+=(s,e)=>{if(view.IsVisible&&!busy&&e.Key==Key.K&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;Run(Finder);}};
         w.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control && Search.IsVisible){Search.Focus();Search.SelectAll();e.Handled=true;}};
         Status();
     }
@@ -237,10 +246,12 @@ namespace Harbor
     }
     void Set(Data data){
         if(d==null||data.who!=d.who||data.pending){filters.Clear();remember=false;reportTab="概览";}
+        bool first=d==null;
         stale=false;d=data;ResetOrders();fields=(d.fields??new Field[0]).ToDictionary(x=>x.id);
         suppressed=true;Users.ItemsSource=d.users==null?null:d.users.Select(x=>new ProfileOption{Key=x.Key,Value=x.Value}).ToList();Users.SelectedValue=d.who;suppressed=false;
         if(d.pending || (d.databaseFiles!=null && d.databaseFiles.Length>0))page="历史与还原";
         Page(page);Status();if(!String.IsNullOrEmpty(d.warning))Info(d.warning);
+        if(first&&pins.updates)CheckUpdate(true);
     }
     string[] Tags(){return fields.Values.Where(f=>f.page==page&&!String.IsNullOrEmpty(f.tag)).Select(f=>f.tag).Distinct().ToArray();}
     void Page(string n){
@@ -256,6 +267,9 @@ namespace Harbor
         }
         raidTimer.Stop();
         if(n=="战局统计"&&view.IsVisible){raidTimer.Start();ReadRaids();}
+        if(!check&&!busy&&!d.pending){
+            pins.recent.Remove(n);pins.recent.Insert(0,n);pins.recent=pins.recent.Take(8).ToList();SavePins();
+        }
         L("Heading").Text=n;
         bool items=n=="物品模板"||n=="物品目录"||n=="物资邮件"||n=="仓库移除",special=n=="可视化仓库"||n=="个性化"||n=="快捷方案"||n=="历史与还原";
         V("Filter",!special);
@@ -329,7 +343,116 @@ namespace Harbor
         }
         foreach(var row in rows.Skip(current*pageSize).Take(pageSize))Body.Children.Add(Card(Label(row.title,row.detail)));
     }
+    public class Pins {
+        public List<string> stars=new List<string>(),recent=new List<string>();
+        public bool updates;
+    }
+    Pins pins=new Pins();
+    readonly string pinFile=Path.Combine(baseDir,"favorites.json");
+    void SavePins(){
+        if(check)return;
+        try{Fs.AtomicRecord(pinFile,pins);}catch(Exception ex){Info("偏好设置未保存 "+ex.Message);}
+    }
+    void Pin(string id){
+        if(!pins.stars.Remove(id))pins.stars.Add(id);
+        SavePins();
+    }
+    class Hit {
+        public string page,query,label,key;
+        public override string ToString(){return label;}
+    }
+    IEnumerable<Hit> FindAll(string term){
+        string q=term.Trim();
+        var marks=new HashSet<string>(pins.stars);
+        foreach(string n in menu.Keys.OrderByDescending(k=>marks.Contains(k)).ThenBy(k=>pins.recent.Contains(k)?pins.recent.IndexOf(k):100)){
+            if(n.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)
+                yield return new Hit{page=n,key=n,label=(marks.Contains(n)?"★  ":pins.recent.Contains(n)?"最近    ":"")+n};
+        }
+        if(q.Length>0){
+            foreach(var f in d.fields){
+                if(!menu.ContainsKey(f.page)||f.page=="物品模板")continue;
+                if((f.title+" "+f.group+" "+f.source+" "+f.note).IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)
+                    yield return new Hit{page=f.page,key=f.page,query=f.title,label=f.page+"   ›   "+f.group+"    "+f.title};
+            }
+        }
+        foreach(var item in d.catalog??new Item[0]){
+            if(q.Length==0?!marks.Contains(item.id):(item.name+" "+item.keyword+" "+item.id).IndexOf(q,StringComparison.OrdinalIgnoreCase)<0)continue;
+            yield return new Hit{page="物品目录",key=item.id,query=item.id,label=(marks.Contains(item.id)?"★  ":"")+"物品   ›   "+item.name};
+        }
+    }
+    void Finder(){
+        if(d==null||d.pending)return;
+        var panel=new StackPanel();var dialog=Popup("搜索功能和物品    Ctrl + K",panel,640);
+        var input=new TextBox{Height=34,Margin=new Thickness(0,0,0,8)};
+        var list=new ListBox{Height=Math.Min(360,SystemParameters.WorkArea.Height*0.45),Background=Col("#162023"),Foreground=Col(white),Padding=new Thickness(6)};
+        Action refresh=()=>{list.ItemsSource=FindAll(input.Text).Take(200).ToList();list.SelectedIndex=0;};
+        input.TextChanged+=(s,e)=>refresh();
+        panel.Children.Add(input);panel.Children.Add(list);
+        var line=new WrapPanel{Margin=new Thickness(0,9,0,0)};
+        Action go=()=>{
+            var hit=list.SelectedItem as Hit;if(hit==null)return;
+            dialog.Close();Page(hit.page);
+            if(hit.query!=null){
+                suppressed=true;Groups.SelectedIndex=0;only=false;current=0;Search.Text=hit.query;
+                suppressed=false;Render();
+            }
+        };
+        line.Children.Add(Btn("打开",go));
+        line.Children.Add(Btn("收藏或取消收藏页面 / 物品",()=>{
+            var hit=list.SelectedItem as Hit;if(hit==null)return;
+            Pin(hit.key);refresh();
+        }));
+        panel.Children.Add(line);
+        list.MouseDoubleClick+=(s,e)=>Run(go);
+        dialog.PreviewKeyDown+=(s,e)=>{
+            if(e.Key==Key.Enter){e.Handled=true;Run(go);}
+            else if(e.Key==Key.Escape)dialog.Close();
+            else if(e.Key==Key.Down&&input.IsFocused)list.Focus();
+        };
+        dialog.Loaded+=(s,e)=>input.Focus();refresh();dialog.ShowDialog();
+    }
+    static Version ReleaseVersion(string json){
+        var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+        string tag=(string)data["tag_name"];
+        Fs.Check(System.Text.RegularExpressions.Regex.IsMatch(tag,@"^v[0-9]+\.[0-9]+\.[0-9]+$"),"版本标签无效。");
+        return new Version(tag.Substring(1));
+    }
+    bool checkingRelease;
+    async void CheckUpdate(bool silent){
+        if(check||checkingRelease)return;
+        checkingRelease=true;
+        try{
+            Version remote=await Task.Run(()=>{
+                var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/l610128078/SPT-Workshop/releases/latest");
+                req.UserAgent="SPT-Workshop";req.Timeout=8000;req.ReadWriteTimeout=8000;req.AllowAutoRedirect=false;
+                using(var response=req.GetResponse())
+                using(var reader=new StreamReader(response.GetResponseStream()))return ReleaseVersion(reader.ReadToEnd());
+            });
+            var local=Assembly.GetExecutingAssembly().GetName().Version;
+            if(remote.CompareTo(new Version(local.Major,local.Minor,local.Build))>0){
+                if(!silent&&Ask("发现 v"+remote+"，打开本项目 GitHub 发布页？"))
+                    Process.Start(new ProcessStartInfo("https://github.com/l610128078/SPT-Workshop/releases/tag/v"+remote){UseShellExecute=true});
+                else Info("发现新版 v"+remote+"，请到个性化页点击检查更新。");
+            }else if(!silent)Info("已是最新正式版 v"+remote+"。");
+        }catch(Exception ex){if(!silent)Info("无法查询 GitHub 发布信息 "+ex.Message);}
+        finally{checkingRelease=false;}
+    }
+    void Palette(DependencyObject node){
+        var card=node as Border;
+        var panel=node as Panel;
+        var text=node as TextBlock;
+        if(text!=null){
+            text.Foreground=Col(text.FontWeight==FontWeights.Bold?"#104F53":"#19383A");
+            return;
+        }
+        if(card!=null){
+            card.Background=Col("#F4FAFA");card.BorderBrush=Col("#A3BFC0");
+            if(card.Child!=null)Palette(card.Child);
+        }
+        if(panel!=null)foreach(UIElement child in panel.Children)Palette(child);
+    }
     public class Appearance{
+        public string theme="深色",tint="#101618";
         public string image="",font="Microsoft YaHei UI";
         public int dim=70,zoom=100;
     }
@@ -338,6 +461,7 @@ namespace Harbor
     void SetLook(Appearance next,bool save){
         Fs.Check(next!=null&&next.dim>=30&&next.dim<=100&&next.zoom>=85&&next.zoom<=115,"界面参数超出范围。");
         var font=Fonts.SystemFontFamilies.FirstOrDefault(f=>f.Source==next.font)??new FontFamily("Microsoft YaHei UI");
+        Fs.Check(System.Text.RegularExpressions.Regex.IsMatch(next.tint??"",@"^#[0-9A-Fa-f]{6}$"),"请填写 # 和六位十六进制颜色值。");
         ImageBrush brush=null;
         if(!String.IsNullOrEmpty(next.image)){
             Fs.Check(Path.IsPathRooted(next.image)&&!next.image.StartsWith(@"\\")&&new[]{".png",".jpg",".jpeg"}.Contains(Path.GetExtension(next.image),StringComparer.OrdinalIgnoreCase),"请选择本机 PNG 或 JPEG 图片。");
@@ -358,6 +482,9 @@ namespace Harbor
                 Fs.Check(Fs.Digest(local)==digest,"背景副本校验失败");next.image=local;
             }
             Fs.AtomicRecord(appearanceFile,next);}
+        view.Background=Col(next.theme=="浅色"?"#DDE9EA":next.theme=="自定义"?next.tint:"#101618");
+        L("Intro").Foreground=Col(next.theme=="浅色"?"#29494D":"#A9B7BA");
+        L("Heading").Foreground=Col(next.theme=="浅色"?"#122F37":white);
         F<Grid>("Surface").Background=brush;
         view.FontFamily=font;
         view.LayoutTransform=new ScaleTransform(next.zoom/100.0,next.zoom/100.0);
@@ -382,16 +509,27 @@ namespace Harbor
             if(pick.ShowDialog(w)==true){image=pick.FileName;name.Text=Path.GetFileName(image);}
         }));
         row.Children.Add(name);panel.Children.Add(row);
+        var themes=new ComboBox{SelectedIndex=-1,ItemsSource=new[]{"深色","浅色","自定义"},SelectedItem=look.theme,Width=140};
+        var tint=new TextBox{Text=look.tint,Width=110,MaxLength=7};
+        var palette=new WrapPanel{Margin=new Thickness(0,10,0,6)};
+        palette.Children.Add(Txt("编辑区主题    "));palette.Children.Add(themes);palette.Children.Add(Txt("    自定义底色    "));palette.Children.Add(tint);panel.Children.Add(palette);
         var dim=Percent(panel,"背景暗化",30,100,look.dim);
         var zoom=Percent(panel,"界面缩放",85,115,look.zoom);
         var fonts=new ComboBox{Width=245,ItemsSource=Fonts.SystemFontFamilies.Select(f=>f.Source).Distinct().OrderBy(x=>x).ToArray(),SelectedItem=look.font};
         var controls=new DockPanel();
         Right(controls,Btn("保存外观",()=>{
-            SetLook(new Appearance{image=image,dim=(int)dim.Value,zoom=(int)zoom.Value,font=fonts.SelectedItem as string??look.font},true);
-            Info("已保存外观。自定义图片已在工坊内保留副本。");
+            SetLook(new Appearance{theme=themes.SelectedItem as string,tint=tint.Text,image=image,dim=(int)dim.Value,zoom=(int)zoom.Value,font=fonts.SelectedItem as string??look.font},true);
+            Render();Info("已保存外观。自定义图片已在工坊内保留副本。");
         }));
         Right(controls,Btn("恢复默认",()=>{SetLook(new Appearance(),true);Render();}));
         controls.Children.Add(fonts);panel.Children.Add(controls);Body.Children.Add(Card(panel));
+        Head("版本更新");
+        var updates=new WrapPanel();updates.Children.Add(Btn("检查更新",()=>CheckUpdate(false)));
+        updates.Children.Add(Btn(pins.updates?"关闭自动检查":"开启自动检查",()=>{
+            pins.updates=!pins.updates;SavePins();Render();
+        }));
+        Body.Children.Add(updates);
+        AddHelp("开启后，每次启动工坊并首次加载修改器时检查本项目 GitHub 发布。仅发送版本查询，下载和安装由你决定。");
         Head("游戏主菜单音乐");
         AddHelp("需自行安装 5.0自定义主菜单音乐。退出游戏、启动器及服务端后可调整曲目顺序、音量和循环。恢复旧版时，请先移出当前 music- 曲目，再将备份目录内的文件复制回插件目录。");
         Body.Children.Add(Btn("管理本地歌单",MusicDialog));
@@ -586,6 +724,7 @@ namespace Harbor
             }
             if(total==0)AddHelp("没有符合当前筛选条件的项目。");
         }
+        if(look.theme=="浅色")Palette(Body);
         V("Pager",total>pageSize);
         L("Index").Text=(current+1)+"   /   "+Math.Max(1,(total+pageSize-1)/pageSize);
         B("Prev").IsEnabled=current>0;B("Next").IsEnabled=(current+1)*pageSize<total;
@@ -970,7 +1109,7 @@ namespace Harbor
         if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]{24}\z"))return null;
         try{
             var q=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://assets.tarkov.dev/"+id+"-base-image.png");
-            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/3.2.0";
+            q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;q.UserAgent="SPT-Workshop/3.3.0";
             q.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             using(var reply=(System.Net.HttpWebResponse)q.GetResponse()){
                 if(reply.StatusCode!=System.Net.HttpStatusCode.OK || reply.ContentLength>1048576)return null;
@@ -1109,6 +1248,9 @@ namespace Harbor
             var item=x;var r=new DockPanel();bool allowed=String.IsNullOrEmpty(x.reason);
             var add=Btn(allowed?(mail?"＋ 附件":"＋ 添加"):"仅查询",()=>OrderItem(item,mail),null);
             add.IsEnabled=allowed;Right(r,add,90);
+            var star=Btn(pins.stars.Contains(x.id)?"★":"☆",null);star.Padding=new Thickness(0);star.MinWidth=28;
+            star.ToolTip="收藏到 Ctrl+K";star.Click+=(s,e)=>{Pin(x.id);star.Content=pins.stars.Contains(x.id)?"★":"☆";};
+            Right(r,star,32);
             Right(r,Txt(x.cat,12,secondary),96);Picture(r,x.id,x.icon);
             var label=Label(x.name,allowed?(x.w+" × "+x.h+" 格    ·    单堆上限 "+x.stack.ToString("N0")+(String.IsNullOrEmpty(x.note)?"":"    ·    "+x.note)):x.reason);
             label.ToolTip=x.id;label.Children[0].SetValue(FrameworkElement.ToolTipProperty,x.name+"\n"+x.id);
