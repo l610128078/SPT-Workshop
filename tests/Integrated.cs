@@ -147,6 +147,9 @@ namespace Harbor {
                 Fs.Check(instance.SelectedUser==id,"expected mock profile missing");
                 var save=Path.Combine(ui.e.ProfileDir,id);
                 string before=Fs.Digest(save);
+                ui.e.BackupAll("启动前备份");
+                Fs.Check(ui.e.ComparePoint(ui.e.Points().First(x=>x.File==id)).Contains("TarCoin")||ui.e.ComparePoint(ui.e.Points().First(x=>x.File==id)).Contains("变化区块    无"),"profile comparison");
+                Fs.Check(ui.e.CleanAutomatic(false)==0,"unexpected cleanup");
                 Console.WriteLine("Staging changes");
                 instance.StageFixture();
                 ui.B("ModMode").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

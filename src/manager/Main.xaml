@@ -239,6 +239,11 @@
          <Button DockPanel.Dock="Right" Name="Restore" Width="115" Content="还原存档" Height="34" Margin="14,0,0,0"/>
          <ComboBox Name="Points" DisplayMemberPath="Display"/>
         </DockPanel>
+        <WrapPanel Margin="75,8,0,0">
+         <Button Name="Compare" Content="对比当前与还原点" Height="32"/>
+         <Button Name="AutoBackup" Content="定时备份" Height="32" Margin="8,0"/>
+         <Button Name="Prune" Content="清理旧自动备份" Height="32"/>
+        </WrapPanel>
         <TextBlock Name="SaveNote" Style="{StaticResource Note}" FontSize="12" Margin="75,8,0,0"/>
        </StackPanel>
       </Border>

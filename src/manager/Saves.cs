@@ -57,7 +57,12 @@ namespace Harbor
             var existing=Points().FirstOrDefault(x=>x.File==name && x.Hash==p.Hash);
             if(existing!=null){
                 string previous=Fs.Safe(Saves,existing.Id+"\\"+name);Fs.Guard(previous);
-                if(File.Exists(previous) && Fs.Digest(previous)==p.Hash){Log("存档未变化，复用已有备份"); return existing;}
+                if(File.Exists(previous) && Fs.Digest(previous)==p.Hash){
+                    if((existing.Reason=="定时备份"||existing.Reason=="启动前备份")&&reason!="定时备份"&&reason!="启动前备份"){
+                        existing.Reason=reason;
+                        Fs.AtomicRecord(Path.Combine(Saves,existing.Id,"info.json"),existing);
+                    }
+                    Log("存档未变化，复用已有备份"); return existing;}
             }
             var dir=Fs.Safe(Saves,p.Id);Fs.Guard(dir);Directory.CreateDirectory(dir);
             var copy=Fs.Safe(dir,name);
@@ -65,6 +70,61 @@ namespace Harbor
             Fs.Check(Fs.Digest(copy)==p.Hash,"存档备份校验失败，原文件保持不变。");
             Fs.Write(Path.Combine(dir,"info.json"),p);Log("已备份单个存档    "+Bytes(size)+"    "+reason);
             return p;
+        }
+        public void BackupAll(string reason){
+            Ready();
+            foreach(string name in Profiles())Backup(name,reason);
+        }
+        static Dictionary<string,object> SaveSummary(string path){
+            Fs.Guard(path);
+            Fs.Check(new FileInfo(path).Length<=67108864,"文件超过 64 MB。");
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=67108864,RecursionLimit=160};
+            var root=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
+            var characters=(Dictionary<string,object>)root["characters"];
+            var pmc=(Dictionary<string,object>)characters["pmc"];
+            var info=(Dictionary<string,object>)pmc["Info"];
+            var inv=(Dictionary<string,object>)pmc["Inventory"];
+            var items=((System.Collections.IEnumerable)inv["items"]).Cast<object>().ToArray();
+            var ids=new HashSet<string>();
+            foreach(Dictionary<string,object> item in items)
+                Fs.Check(ids.Add((string)item["_id"]),"存档包含重复的物品标识。");
+            Fs.Check(ids.Contains((string)inv["stash"]),"缺少仓库记录。");
+            var stats=new Dictionary<string,object>{{"物品记录",items.Length}};
+            foreach(string key in new[]{"Nickname","Level","Experience","Side"})if(info.ContainsKey(key))stats[key]=info[key];
+            if(pmc.ContainsKey("TarCoinBalance"))stats["TarCoinBalance"]=pmc["TarCoinBalance"];
+            foreach(var pair in pmc){
+                if(pair.Key=="TarCoinBalance")continue;
+                stats["区块 "+pair.Key]=json.Serialize(pair.Value);
+            }
+            return stats;
+        }
+        public string ComparePoint(SavePoint p,string second=null){
+            Fs.Check(ValidSave(p.File)&&ValidSave(second??p.File),"无效角色文件。");
+            var source=Fs.Safe(Saves,Fs.GuidName(p.Id)+"\\"+p.File);
+            Fs.Guard(source);Fs.Check(Fs.Digest(source)==p.Hash,"备份校验失败，请勿还原。");
+            var left=SaveSummary(source);var right=SaveSummary(Fs.Safe(ProfileDir,second??p.File));
+            var lines=new List<string>{"已核对备份哈希、JSON 结构、仓库及物品编号。","还原点 → 当前角色"};
+            var changed=new List<string>();
+            foreach(string key in left.Keys.Union(right.Keys)){
+                object a,b;left.TryGetValue(key,out a);right.TryGetValue(key,out b);
+                if(key.StartsWith("区块 ")){if(!Object.Equals(a,b))changed.Add(key.Substring(3));}
+                else lines.Add(key+"    "+(a??"—")+"  →  "+(b??"—"));
+            }
+            lines.Add("变化区块    "+(changed.Count==0?"无":String.Join("、",changed)));
+            return String.Join("\n",lines);
+        }
+        public int CleanAutomatic(bool execute){
+            Ready();int count=0;
+            foreach(var group in Points().GroupBy(p=>p.File,Fs.CI)){
+                foreach(var point in group.Where(x=>x.Reason=="定时备份"||x.Reason=="启动前备份").Skip(10)){
+                    string dir=Fs.Safe(Saves,Fs.GuidName(point.Id));Fs.Tree(dir);
+                    string copy=Path.Combine(dir,point.File);
+                    if(Directory.GetFileSystemEntries(dir).Length!=2||Fs.Digest(copy)!=point.Hash)continue;
+                    if(execute){File.Delete(copy);File.Delete(Path.Combine(dir,"info.json"));Directory.Delete(dir);}
+                    count++;
+                }
+            }
+            return count;
         }
         public void RestoreSave(string id)
         {

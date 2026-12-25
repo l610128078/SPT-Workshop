@@ -163,6 +163,19 @@ namespace Harbor
             Click("ModMode",()=>SwitchMode(false));
             Click("OpenGame",()=>Explore(e.Game));Click("ShowData",()=>Explore(home));
             Click("Dismiss",()=>Show("Notice",false));
+            Click("AutoBackup",ToggleAuto);
+            Click("Compare",()=>{
+                var point=(SavePoint)C("Points").SelectedItem;
+                Fs.Check(point!=null,"请选择还原点。");
+                string message="";
+                Work("正在核对角色数据",()=>{message=e.ComparePoint(point);},"",()=>message);
+            });
+            Click("Prune",()=>{
+                int n=e.CleanAutomatic(false);
+                if(n==0){Info("没有可清理的自动备份。每个角色保留最近 10 个。");return;}
+                if(Confirm("永久删除 "+n+" 个旧自动备份？每个角色保留最新 10 个自动备份，不处理手动及修改前的备份。","清理备份"))
+                    Work("正在清理",()=>e.CleanAutomatic(true),"已清理旧自动备份。");
+            });
             Click("Sets",Sets);Click("Diagnose",Diagnose);
             Click("Refresh",Reload);
             Click("SelectVisible",()=>SelectVisible(true));
@@ -185,7 +198,7 @@ namespace Harbor
                     Try(()=>SwitchMode(a.Key==Key.D2));a.Handled=true;
                 }
             };
-            w.PreviewDragOver+=(s,a)=>{a.Effects=(!busy && !editing && page==0 && a.Data.GetDataPresent(DataFormats.FileDrop))?DragDropEffects.Copy:DragDropEffects.None;a.Handled=true;};
+            w.PreviewDragOver+=(s,a)=>{if(editing&&a.Data.GetDataPresent("Workshop.Tile"))return;a.Effects=(!busy && !editing && page==0 && a.Data.GetDataPresent(DataFormats.FileDrop))?DragDropEffects.Copy:DragDropEffects.None;a.Handled=true;};
             w.Drop+=(s,a)=>{
                 if(!busy && !editing && page==0 && a.Data.GetDataPresent(DataFormats.FileDrop))Import((string[])a.Data.GetData(DataFormats.FileDrop));a.Handled=true;
             };
@@ -193,7 +206,9 @@ namespace Harbor
             Page(0);editing=true;SwitchMode(false);
             if(!preview){
                 timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
-                timer.Tick+=(s,a)=>{if(!busy)Status();};timer.Start();
+                string config=Path.Combine(home,"auto-backup.json");
+                if(File.Exists(config))try{automatic=Fs.Read<bool>(config);}catch(Exception ex){e.Log(ex.Message);}
+                timer.Tick+=(s,a)=>{if(!busy){Status();Try(Periodic);}};timer.Start();
             }
         }
         void Page(int index)
@@ -663,6 +678,18 @@ namespace Harbor
             if(loaded>0)Info("已导入 "+loaded+" 个模组，当前为停用状态。首次启用前建议手动备份存档。");
             if(errors.Count>0)Alert(String.Join("\n\n",errors.Take(6)));
         }
+        bool automatic;
+        DateTime nextBackup=DateTime.UtcNow.AddMinutes(15);
+        void ToggleAuto(){
+            Fs.AtomicRecord(Path.Combine(home,"auto-backup.json"),!automatic);
+            automatic=!automatic;nextBackup=DateTime.UtcNow.AddMinutes(15);
+            LoadSaves();
+        }
+        void Periodic(){
+            if(!automatic||busy||editing||starting||EditorBusy||DateTime.UtcNow<nextBackup||e.Running().Length!=0)return;
+            nextBackup=DateTime.UtcNow.AddMinutes(15);
+            Work("正在自动备份",()=>e.BackupAll("定时备份"),"已检查所有角色，内容未变时复用已有备份。");
+        }
         void LoadSaves()
         {
             Show("InterruptedBox",e.Interrupted);
@@ -672,6 +699,9 @@ namespace Harbor
             T("Other").Text=outside.Count==0?"未发现其他手动安装的模组。":"未接管的项目仍可能加载，可到「模组库 → 手动安装」接管\n"+String.Join("\n",outside.Select(r=>Locations(r.P)));
             var prev=PlayerId();
             points=e.Points();
+            B("AutoBackup").Content=automatic?"关闭定时备份":"开启定时备份";
+            B("AutoBackup").ToolTip="仅在工坊前台管理模式空闲且游戏和服务端退出时，每 15 分钟检查一次。";
+            B("Prune").Content="清理旧自动备份 · 总占用 "+Engine.Bytes(points.Sum(x=>x.Size));
             var names=e.Profiles().Union(points.Select(p=>p.File),Fs.CI).ToList();
             C("Profiles").ItemsSource=names.Select(x=>new PlayerFile{File=x,Display=PlayerName(x)}).ToList();
             if(names.Count>0)C("Profiles").SelectedIndex=Math.Max(names.IndexOf(prev),0);
@@ -750,6 +780,9 @@ namespace Harbor
             try{
                 e.Validate();e.CheckWorkshop();if(mode!=1)CheckLaunchPath();Fs.Check(!e.Interrupted && !e.Scan().Any(x=>x.Blocked),"有未完成的操作或异常模组，请先处理。");
                 if(mode==2){OpenLauncher();return;}
+                e.Idle();
+                Busy(true,"正在创建启动前备份");
+                try{await Task.Run(()=>e.BackupAll("启动前备份"));}finally{Busy(false);}
                 e.Idle();
                 string log=ServerLog();Fs.Guard(log);
                 long before=File.Exists(log)?new FileInfo(log).Length:0;
